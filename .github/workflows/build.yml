@@ -2,7 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    # A branch that starts with "try-" is built to be tried before it goes to main.
+    branches: [main, "try-*"]
   pull_request:
 
 permissions:
@@ -59,8 +60,13 @@ jobs:
           app="target/macos/disk/Awesome Capture.app"
           open "$app" || true
           sleep 8
-          # "UIElement" is an app that may show its window above full screen.
-          echo "::notice::$(lsappinfo info -only ApplicationType "Awesome Capture" || true)"
+          swiftc -o target/macos/check-full-screen packaging/macos/check-full-screen.swift
+          if result=$(target/macos/check-full-screen \
+            "The menu=$(pgrep -x awesome-capture | head -n 1)"); then
+            echo "::notice::$result"
+          else
+            echo "::warning::$result"
+          fi
           if pkill -x awesome-capture; then
             echo "::notice::The Mac app opened and kept running."
           else

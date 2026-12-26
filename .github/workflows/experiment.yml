@@ -1,0 +1,35 @@
+name: Full screen experiment
+
+on:
+  push:
+    branches: ["try-full-screen"]
+
+permissions:
+  contents: read
+
+jobs:
+  ways:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare ways to show a window above full screen
+        run: |
+          swiftc -o check packaging/macos/check-full-screen.swift
+          swiftc -o ways packaging/macos/experiment/ways.swift
+          windows=()
+          for way in nothing as-now as-now-before-shown as-now-high-level \
+            as-now-then-behavior-again as-now-then-shown-again dock-first \
+            dock-first-behavior-later never-in-dock panel turned-into-panel \
+            turned-into-panel-dock-first; do
+            ./ways "$way" &
+            windows+=("$way=$!")
+            sleep 1
+          done
+          sleep 4
+          for window in "${windows[@]}"; do
+            kill -0 "${window#*=}" || echo "::warning::$window has crashed"
+          done
+          ./check "${windows[@]}" > result.txt || true
+          echo "::notice::macOS $(sw_vers -productVersion)%0A$(paste -sd'|' result.txt | sed 's/|/%0A/g')"
+          kill $(jobs -p) || true

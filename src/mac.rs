@@ -104,18 +104,19 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
         let change: unsafe extern "C" fn(Object, *const c_void, isize) -> bool =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let window = get(handle.ns_view.as_ptr(), selector(c"window"));
-        if !window.is_null() {
-            // Leaving the Dock would hide the window as well.
-            allow(window, selector(c"setCanHide:"), !every);
-            set(window, selector(c"setCollectionBehavior:"), behavior);
-        }
         let app = get(
             objc_getClass(c"NSApplication".as_ptr()),
             selector(c"sharedApplication"),
         );
-        if !app.is_null() {
-            change(app, selector(c"setActivationPolicy:"), policy);
+        if window.is_null() || app.is_null() {
+            return;
         }
+        // Leaving the Dock would hide the window as well.
+        allow(window, selector(c"setCanHide:"), !every);
+        // Before the behavior: what the window may do depends on the kind of
+        // app it belongs to at that time.
+        change(app, selector(c"setActivationPolicy:"), policy);
+        set(window, selector(c"setCollectionBehavior:"), behavior);
     }
 }
 

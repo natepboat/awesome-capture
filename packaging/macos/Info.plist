@@ -26,5 +26,9 @@
 	<string>12.3</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+    <!-- Starts without an icon in the Dock, as the menu has to show above apps
+         in full screen. The app adds the icon while its editor is open. -->
+    <key>LSUIElement</key>
+    <true/>
 </dict>
 </plist>
