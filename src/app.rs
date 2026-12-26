@@ -614,6 +614,10 @@ impl App {
                 grown_corner(outer, size, screen)
             })
         };
+        if cfg!(windows) {
+            // A maximized window would get its earlier size back afterwards.
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+        }
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if let Some(corner) = corner {
             // After the size, which may move the upper left corner on macOS.
