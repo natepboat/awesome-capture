@@ -71,7 +71,7 @@ describe drawings and how to connect an AI assistant.
 | System | State |
 | --- | --- |
 | Windows 10 | Tried by hand with Edge (web pages, tables, PDF), Notepad and WordPad |
-| macOS | Tried once by hand. The problems found there are fixed, but not tried again yet |
+| macOS | Tried by hand on a Mac with an Apple chip, also above Chrome in full screen |
 | Linux | Not tried yet |
 
 `cargo test` checks the joining of pictures, markup, saving and recording
