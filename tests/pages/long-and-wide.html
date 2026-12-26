@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>awesome-capture test page</title>
+<!-- A page to try scrolling captures on. Add ?wide for sideways scrolling,
+     ?both for both directions. Every line and column is numbered, so a gap or
+     a repeat in the capture is easy to spot. -->
+<style>
+  body { margin: 0; font: 16px/1.5 sans-serif; }
+  header { position: sticky; top: 0; left: 0; background: #17324d; color: #fff; padding: 12px; }
+  p { margin: 0; padding: 6px 12px; white-space: nowrap; }
+  td { border: 1px solid #999; padding: 6px 10px; white-space: nowrap; }
+  table { border-collapse: collapse; }
+</style>
+<script>
+  const kind = location.search.slice(1);
+  document.title += ` ${kind || "long"}`;
+  let state = 7;
+  const word = () => {
+    state = (state * 48271) % 2147483647;
+    return state.toString(36).slice(0, 3 + (state % 6));
+  };
+  const words = (n) => Array.from({ length: n }, word).join(" ");
+  if (kind) {
+    const [rows, columns] = kind === "wide" ? [12, 40] : [40, 20];
+    let html = "<table>";
+    for (let r = 1; r <= rows; r++) {
+      html += "<tr>";
+      for (let c = 1; c <= columns; c++) html += `<td>${r}/${c} ${word()}</td>`;
+      html += "</tr>";
+    }
+    document.write(html + "</table>");
+  } else {
+    document.write("<header>Sticky header</header>");
+    for (let i = 1; i <= 120; i++) {
+      const color = `hsl(${(i * 47) % 360} 60% 92%)`;
+      document.write(`<p style="background:${i % 5 ? "#fff" : color}">Line ${i}: ${words(9)}</p>`);
+    }
+  }
+</script>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Something to record: a clock with tenths and a block that crosses the page every 2 seconds. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>awesome-capture test page moving</title>
+<style>
+  body { margin: 0; font: 20px sans-serif; background: #fff; overflow: hidden; }
+  #clock { font: 60px monospace; padding: 20px; }
+  #block { position: absolute; top: 160px; width: 80px; height: 80px; background: #d22; }
+  #photo { position: absolute; top: 280px; width: 100%; height: 160px;
+    background: linear-gradient(90deg, #f80, #08f, #0c6, #c0f); }
+</style>
+<div id="clock"></div>
+<div id="block"></div>
+<div id="photo"></div>
+<script>
+  const start = performance.now();
+  (function frame() {
+    const t = (performance.now() - start) / 1000;
+    clock.textContent = t.toFixed(1);
+    block.style.left = (t % 2) / 2 * 700 + "px";
+    requestAnimationFrame(frame);
+  })();
+</script>
+</html>

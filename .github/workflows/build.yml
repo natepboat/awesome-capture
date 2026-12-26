@@ -1,0 +1,42 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libclang-dev libxcb1-dev libxrandr-dev \
+            libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxdo-dev nasm
+      # Optional: gives the video encoder its fast code for Intel and AMD.
+      - name: Install NASM
+        if: runner.os == 'Windows'
+        run: choco install nasm --yes && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
+        shell: bash
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awesome-capture-${{ runner.os }}
+          path: |
+            target/release/awesome-capture
+            target/release/awesome-capture.exe
+            target/release/awesome-capture-cli
+            target/release/awesome-capture-cli.exe
+          if-no-files-found: error
