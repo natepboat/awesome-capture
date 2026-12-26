@@ -37,6 +37,12 @@
 
 โปรแกรมเปิดได้ครั้งละหนึ่งหน้าต่าง ถ้าเปิดซ้ำ หน้าต่างเดิมจะขึ้นมาอยู่ด้านหน้า
 
+### บน Windows
+
+1. ดาวน์โหลดไฟล์สำหรับ Windows จาก[รุ่นล่าสุด](https://github.com/natepboat/awesome-capture/releases/latest)
+2. คลิกขวาที่ไฟล์ เลือก **Extract All…** แล้วเก็บโฟลเดอร์ไว้ในที่ที่ต้องการ
+3. เปิด `awesome-capture.exe` ถ้า Windows แสดงคำเตือนในครั้งแรก ให้กด **More info** แล้วกด **Run anyway**
+
 ### บน Mac
 
 1. เปิดไฟล์ `Awesome Capture.dmg` แล้วลาก **Awesome Capture** ไปที่ **Applications**

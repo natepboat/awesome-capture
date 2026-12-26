@@ -25,6 +25,11 @@ A screen capture tool for Windows, macOS and Linux.
 
 **User manual: [English](docs/manual.en.md) · [ภาษาไทย](docs/manual.th.md)**
 
+## Download
+
+[The newest release](https://github.com/natepboat/awesome-capture/releases/latest) has
+the app for Windows, for a Mac with an Apple chip, and for Linux.
+
 ## Build
 
 Install [Rust](https://rustup.rs) (1.96 or newer) and a C++ compiler, then:

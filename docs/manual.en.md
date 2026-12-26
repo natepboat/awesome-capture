@@ -35,6 +35,14 @@ picture, or a [video](#open-a-video).
 Only one window opens at a time. If you start the app again, the window you
 already have comes to the front.
 
+### On Windows
+
+1. Download the file for Windows from the
+   [newest release](https://github.com/natepboat/awesome-capture/releases/latest).
+2. Right-click it, choose **Extract All…**, and keep the folder where you like.
+3. Open `awesome-capture.exe`. If Windows shows a warning the first time, press
+   **More info**, then **Run anyway**.
+
 ### On a Mac
 
 1. Open `Awesome Capture.dmg` and drag **Awesome Capture** to **Applications**.

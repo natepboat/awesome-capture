@@ -47,7 +47,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: libraries-${{ steps.rust.outputs.host }}-${{ steps.rust.outputs.release }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          key: libraries-${{ steps.rust.outputs.host }}-${{ steps.rust.outputs.release }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml') }}
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Make the Mac app
