@@ -219,9 +219,8 @@ struct Moment {
 
 impl Moment {
     /// The time for a mark that is placed now.
-    fn span(self, style: &Style, hiding: bool) -> Option<(f32, f32)> {
-        // Something hidden for a moment only is not hidden.
-        (!style.always && !hiding).then(|| self.part(style.show_for))
+    fn span(self, style: &Style) -> Option<(f32, f32)> {
+        (!style.always).then(|| self.part(style.show_for))
     }
 
     fn part(self, seconds: f32) -> (f32, f32) {
@@ -651,8 +650,13 @@ impl Editor {
         };
         if hiding {
             self.hide_controls(ui, style);
-            if shape.is_some() {
-                self.time_controls(ui, style);
+            self.time_controls(ui, style);
+            let always = match self.selected.and_then(|i| self.marks.get(i)) {
+                Some(mark) => mark.span.is_none(),
+                None => style.always,
+            };
+            if self.moment.is_some() && !always {
+                ui.label("Before and after this time, the details can be seen.");
             }
             return;
         }
@@ -808,14 +812,9 @@ impl Editor {
                 ..moment
             }
             .part(show_for);
-            match mark {
-                Some(mark) => {
-                    if !mark.shape.hides() {
-                        style.always = always;
-                    }
-                    mark.span = (!always).then_some(part);
-                }
-                None => style.always = always,
+            style.always = always;
+            if let Some(mark) = mark {
+                mark.span = (!always).then_some(part);
             }
         }
     }
@@ -1165,8 +1164,7 @@ impl Editor {
             }
             shape
         };
-        let hiding = shape.hides();
-        let (shape, color) = if hiding {
+        let (shape, color) = if shape.hides() {
             veil(style)
         } else {
             (shape, style.color)
@@ -1180,7 +1178,7 @@ impl Editor {
             filled: style.filled,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style, hiding)),
+            span: self.moment.and_then(|m| m.span(style)),
         });
         self.select(Some(self.marks.len() - 1));
     }
@@ -1203,7 +1201,7 @@ impl Editor {
             filled: false,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style, false)),
+            span: self.moment.and_then(|m| m.span(style)),
         });
         self.select(None);
     }
@@ -1256,7 +1254,7 @@ impl Editor {
             filled: false,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style, false)),
+            span: self.moment.and_then(|m| m.span(style)),
         };
         mark.fit_text(&self.typeface);
         self.marks.push(mark);
@@ -1938,21 +1936,24 @@ mod tests {
     }
 
     #[test]
-    fn what_is_hidden_in_a_recording_stays_hidden() {
+    fn a_hidden_part_of_a_recording_has_its_own_time() {
         let mut bench = Bench::new(1000, 900);
-        bench.editor.set_moment(3.0, 10.0);
         bench.style.solid = true;
-        bench.editor.tool = Tool::Hide;
-        bench.drag((100.0, 100.0), (300.0, 200.0));
-        bench.editor.tool = Tool::Rectangle;
-        bench.drag((400.0, 100.0), (500.0, 200.0));
-        let [cover, rectangle] = &bench.editor.marks[..] else {
-            panic!("{:?}", bench.editor.marks);
-        };
-        assert_eq!((&cover.shape, cover.span), (&Shape::Cover, None));
-        assert_eq!(cover.color, [0, 0, 0, 255]);
-        assert_eq!(rectangle.span, Some((3.0, 5.0)));
-        assert_eq!(bench.editor.hidden.len(), 1);
+        for (always, span, later) in [(false, Some((3.0, 5.0)), 0), (true, None, 1)] {
+            bench.editor.marks.clear();
+            bench.editor.set_moment(3.0, 10.0);
+            bench.style.always = always;
+            bench.editor.tool = Tool::Hide;
+            bench.drag((100.0, 100.0), (300.0, 200.0));
+            let cover = &bench.editor.marks[0];
+            assert_eq!((&cover.shape, cover.span), (&Shape::Cover, span));
+            assert_eq!(cover.color, [0, 0, 0, 255]);
+            assert_eq!(bench.editor.hidden.len(), 1);
+            bench.editor.set_moment(6.0, 10.0);
+            bench.frame(vec![]);
+            assert_eq!(bench.editor.hidden.len(), later);
+            bench.editor.select(None);
+        }
     }
 
     #[test]

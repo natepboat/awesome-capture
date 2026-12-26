@@ -157,8 +157,7 @@ The drawing tools and the watermark work on recordings too:
 Each drawing has a colored bar below the slider that shows when it is on screen.
 Drag the bar to move the drawing to another time. Click it to go there.
 
-- A watermark is always on, during the whole recording. So is a part you
-  [hide](#hide-private-details), unless you change that.
+- A watermark is always on, during the whole recording.
 - **Magnifier** enlarges the moving picture as it plays.
 - Saving with drawings takes about as long as the recording itself. Without
   drawings it is immediate.
@@ -258,9 +257,10 @@ The saved or copied file does not contain what you hid, and a **Magnifier** does
 show it either. Until you save, you can still move the hidden part or delete it.
 Before you share a file, open it and check that everything is covered.
 
-In a recording, a hidden part stays hidden from start to end. It does not follow
-things that move, so make it large enough. If you untick **Show during the whole
-recording**, the details can be seen the rest of the time.
+In a recording, a part is hidden from the moment you place it, for as long as **Show
+for** says, like any other drawing. Before and after that, the details can be seen. To
+hide them from start to end, tick **Show during the whole recording**. The hidden part
+does not follow things that move, so make it large enough.
 
 ## Zoom
 

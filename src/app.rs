@@ -919,10 +919,7 @@ impl App {
             }
             ui.ctx().request_repaint_after(Duration::from_millis(200));
         } else {
-            ui.small(
-                "A drawing shows at the moment you place it. A watermark and hidden parts \
-                 stay for the whole recording.",
-            );
+            ui.small("A drawing shows at the moment you place it. A watermark always shows.");
         }
     }
 
