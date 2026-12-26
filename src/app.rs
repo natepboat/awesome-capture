@@ -23,8 +23,8 @@ use crate::instance::{self, Claim, Door, Knock};
 use crate::markup;
 use crate::menu::{self, Pick, Task, big_button};
 use crate::record::{self, Format, Progress, Recipe};
-use crate::screen::{Job, Place, Region, Shot, capture_scrolling, shoot};
-use crate::session::{Capture, Control, End, Mode};
+use crate::screen::{Job, Permission, Place, Region, Shot, capture_scrolling, shoot};
+use crate::session::{Capture, Control, End};
 use crate::settings::Settings;
 use crate::sketch::{self, Action, Sketch};
 use crate::text::Typeface;
@@ -110,6 +110,10 @@ struct App {
     /// Set if the editor shows a recording.
     film: Option<Film>,
     message: String,
+    /// What the last capture could not start without.
+    missing: Option<Permission>,
+    #[cfg(target_os = "macos")]
+    on_every_desktop: Option<bool>,
     asking: Option<Leave>,
     closing: bool,
     saving: Option<Saving>,
@@ -132,7 +136,12 @@ pub fn run(open: Option<PathBuf>) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Awesome Capture")
             .with_inner_size(WINDOW)
-            .with_icon(icon())
+            // On a Mac the icon belongs to the app, not to the window.
+            .with_icon(if cfg!(target_os = "macos") {
+                egui::IconData::default()
+            } else {
+                icon()
+            })
             // Only used while drawing on the screen.
             .with_transparent(true),
         centered: true,
@@ -216,6 +225,9 @@ impl App {
             editor,
             film,
             message,
+            missing: None,
+            #[cfg(target_os = "macos")]
+            on_every_desktop: None,
             asking: None,
             closing: false,
             saving: None,
@@ -252,6 +264,7 @@ impl App {
                 self.editor = None;
                 self.film = None;
                 self.message.clear();
+                self.missing = None;
             }
             Leave::Capture(task) => self.start(ctx, task),
             Leave::Open(path) => self.open_file(&path),
@@ -311,6 +324,23 @@ impl App {
 
     fn start(&mut self, ctx: &egui::Context, task: Task) {
         self.message.clear();
+        self.missing = task
+            .needs(&self.settings)
+            .iter()
+            .copied()
+            .find(|permission| !permission.granted());
+        if let Some(permission) = self.missing {
+            // The shortcut works while the window is out of sight.
+            for command in [
+                ViewportCommand::Minimized(false),
+                ViewportCommand::Visible(true),
+                ViewportCommand::Focus,
+            ] {
+                ctx.send_viewport_cmd(command);
+            }
+            self.message = permission.explanation().into();
+            return;
+        }
         if task == Task::Draw {
             match Place::under_mouse() {
                 Ok(place) => {
@@ -443,13 +473,19 @@ impl App {
             None => export::shrink_to_fit(&shot.image, 8192).into_owned(),
         };
         let texture = ctx.load_texture("screen", to_egui(&picture), TextureOptions::LINEAR);
-        let corner =
-            pos2(shot.place.origin.0 as f32, shot.place.origin.1 as f32) / units_per_point(ctx);
-        ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(corner));
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
-        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        let per_point = units_per_point(ctx);
+        if cfg!(target_os = "macos") {
+            // Full screen moves the window to a desktop of its own there, and
+            // its slow end undoes what is done to the window in the meantime.
+            sketch::cover(ctx, &shot.place, per_point);
+        } else {
+            let corner = pos2(shot.place.origin.0 as f32, shot.place.origin.1 as f32) / per_point;
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(corner));
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
         self.stage = Stage::Choosing {
             shot,
             texture,
@@ -508,7 +544,7 @@ impl App {
 
     fn scroll(&mut self, ctx: &egui::Context, shot: &Shot, region: Region) {
         let mode = self.settings.direction;
-        let by_hand = self.settings.by_hand && mode != Mode::Both;
+        let by_hand = self.settings.user_scrolls();
         Self::show_panel(ctx, &shot.place, region);
         let control = Arc::<Control>::default();
         let (send, result) = channel();
@@ -554,6 +590,20 @@ impl App {
             ctx.send_viewport_cmd(command);
         }
         self.stage = Stage::Main;
+    }
+
+    /// During a capture, macOS shows the window on every desktop, so that its
+    /// buttons stay within reach.
+    #[cfg_attr(not(target_os = "macos"), expect(clippy::unused_self))]
+    fn follow_user(&mut self, _frame: &eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        {
+            let every = !matches!(self.stage, Stage::Main);
+            if self.on_every_desktop != Some(every) {
+                crate::mac::show_on_every_desktop(_frame, every);
+                self.on_every_desktop = Some(every);
+            }
+        }
     }
 
     /// Moves on when a background step has finished.
@@ -995,7 +1045,12 @@ impl App {
 
     fn menu_screen(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         egui::Panel::bottom("status").show(ui, |ui| {
-            if !self.message.is_empty() {
+            if let Some(permission) = self.missing {
+                ui.colored_label(ui.visuals().warn_fg_color, permission.explanation());
+                if ui.button("Open System Settings").clicked() {
+                    permission.open_settings();
+                }
+            } else if !self.message.is_empty() {
                 ui.label(&self.message);
             } else if self.keys.is_some() {
                 ui.label("Ctrl + Alt + S captures part of the screen at any time.");
@@ -1462,8 +1517,9 @@ fn clock(time: Duration) -> String {
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.advance(ctx);
+        self.follow_user(frame);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && !self.closing {
             if self.at_risk() {
@@ -1491,6 +1547,7 @@ impl eframe::App for App {
             Stage::Shooting { .. } => {}
             Stage::Drawing => self.drawing_screen(ui),
         }
+        self.follow_user(frame);
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

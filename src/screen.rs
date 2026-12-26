@@ -91,6 +91,7 @@ impl Shot {
 
 /// Takes a picture of a monitor, or of the one the mouse is on.
 pub fn shoot(monitor_id: Option<u32>) -> Result<Shot> {
+    check(Permission::SeeScreen)?;
     let monitor = match monitor_id {
         Some(id) => find_monitor(id)?,
         None => monitor_under_mouse()?,
@@ -103,8 +104,9 @@ pub fn shoot(monitor_id: Option<u32>) -> Result<Shot> {
 }
 
 /// Tells where the mouse is, even over other windows.
-pub struct Cursor(Enigo);
+pub struct Cursor(#[cfg(not(target_os = "macos"))] Enigo);
 
+#[cfg(not(target_os = "macos"))]
 impl Cursor {
     pub fn new() -> Option<Self> {
         let cursor = Self(mouse().ok()?);
@@ -116,8 +118,72 @@ impl Cursor {
     }
 }
 
+/// Controlling the mouse needs a permission on macOS, but this does not.
+#[cfg(target_os = "macos")]
+impl Cursor {
+    pub fn new() -> Option<Self> {
+        crate::mac::mouse_position().map(|_| Self())
+    }
+
+    pub fn at(&self) -> Option<(i32, i32)> {
+        crate::mac::mouse_position()
+    }
+}
+
+/// Something the user has to allow in the system's settings first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    SeeScreen,
+    ControlMouse,
+}
+
+impl Permission {
+    /// Asks the system, and through it the user the first time.
+    pub fn granted(self) -> bool {
+        #[cfg(target_os = "macos")]
+        return match self {
+            Self::SeeScreen => crate::mac::may_see_screen(),
+            Self::ControlMouse => !matches!(
+                Enigo::new(&Settings::default()),
+                Err(enigo::NewConError::NoPermission)
+            ),
+        };
+        #[cfg(not(target_os = "macos"))]
+        true
+    }
+
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::SeeScreen => {
+                "macOS does not let this app see the screen yet. In System Settings > Privacy & \
+                 Security > Screen Recording, switch it on, then quit the app and open it again."
+            }
+            Self::ControlMouse => {
+                "macOS does not let this app scroll for you yet. In System Settings > Privacy & \
+                 Security > Accessibility, switch it on. Or choose \"I scroll\"."
+            }
+        }
+    }
+
+    pub fn open_settings(self) {
+        #[cfg(target_os = "macos")]
+        crate::mac::open_settings(match self {
+            Self::SeeScreen => "Privacy_ScreenCapture",
+            Self::ControlMouse => "Privacy_Accessibility",
+        });
+    }
+}
+
+fn check(permission: Permission) -> Result<()> {
+    if permission.granted() {
+        Ok(())
+    } else {
+        Err(permission.explanation().into())
+    }
+}
+
 fn monitor_under_mouse() -> Result<Monitor> {
-    if let Ok((x, y)) = mouse().and_then(|m| m.location().map_err(|e| e.to_string()))
+    if let Some((x, y)) = Cursor::new().and_then(|cursor| cursor.at())
         && let Ok(monitor) = Monitor::from_point(x, y)
     {
         return Ok(monitor);
@@ -145,12 +211,7 @@ fn mouse() -> Result<Enigo> {
 }
 
 fn explain(error: xcap::XCapError) -> String {
-    let hint = if cfg!(target_os = "macos") {
-        " Allow this app under System Settings > Privacy & Security > Screen Recording, then restart it."
-    } else {
-        ""
-    };
-    format!("Could not capture the screen: {error}.{hint}")
+    format!("Could not capture the screen: {error}.")
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +225,10 @@ pub struct Job {
 
 /// Runs a whole scrolling capture. Blocks until it ends.
 pub fn capture_scrolling(job: Job, control: Arc<Control>) -> Result<Capture> {
+    check(Permission::SeeScreen)?;
+    if !job.by_hand {
+        check(Permission::ControlMouse)?;
+    }
     let monitor = find_monitor(job.monitor_id)?;
     let mut view = if job.by_hand {
         LiveView::watching(monitor, job.region)
@@ -190,13 +255,14 @@ pub struct Watch {
     size: (u32, u32),
     recorder: VideoRecorder,
     frames: FrameReceiver,
-    enigo: Option<Enigo>,
+    cursor: Option<Cursor>,
     /// Pixels per screen unit in the pictures.
     density: f32,
 }
 
 impl Watch {
     pub fn start(monitor_id: u32, region: Region, fps: u32) -> Result<Self> {
+        check(Permission::SeeScreen)?;
         let monitor = find_monitor(monitor_id)?;
         #[cfg(any(windows, target_os = "macos"))]
         let (recorder, frames) = monitor
@@ -226,10 +292,10 @@ impl Watch {
             recorder,
             frames,
             // macOS draws the pointer itself.
-            enigo: if cfg!(target_os = "macos") {
+            cursor: if cfg!(target_os = "macos") {
                 None
             } else {
-                mouse().ok()
+                Cursor::new()
             },
             density: 1.0,
         })
@@ -274,7 +340,7 @@ impl Watch {
 
     /// Where the mouse is in the pictures, if it has to be drawn.
     pub fn pointer(&self) -> Option<(f32, f32)> {
-        let (x, y) = self.enigo.as_ref()?.location().ok()?;
+        let (x, y) = self.cursor.as_ref()?.at()?;
         let inside =
             |at: i32, origin: i32, start: u32| (at - origin - start as i32) as f32 * self.density;
         Some((
@@ -321,12 +387,7 @@ impl LiveView {
     /// Puts the mouse in the middle of the region and scrolls there.
     fn scrolling(monitor: Monitor, region: Region) -> Result<Self> {
         let mut enigo = mouse().map_err(|e| {
-            let hint = if cfg!(target_os = "macos") {
-                "Allow this app under System Settings > Privacy & Security > Accessibility."
-            } else {
-                "Choose \"I scroll\" instead."
-            };
-            format!("Could not control the mouse: {e}. {hint}")
+            format!("Could not control the mouse: {e}. Choose \"I scroll\" instead.")
         })?;
         let home = (
             monitor.x().map_err(explain)? + (region.x + region.width / 2) as i32,

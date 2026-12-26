@@ -78,6 +78,30 @@ impl Recording {
     }
 }
 
+/// Covers a monitor with the window, without the full screen of the system.
+pub fn cover(ctx: &egui::Context, place: &Place, per_point: f32) {
+    let corner = pos2(place.origin.0 as f32, place.origin.1 as f32) / per_point;
+    let mut size = vec2(place.size.0 as f32, place.size.1 as f32) / per_point;
+    if cfg!(windows) {
+        // Windows stops blending a window that covers all of the screen.
+        size.y -= 1.0;
+    }
+    for command in [
+        ViewportCommand::Fullscreen(false),
+        ViewportCommand::Decorations(false),
+        ViewportCommand::MousePassthrough(false),
+        ViewportCommand::OuterPosition(corner),
+        ViewportCommand::InnerSize(size),
+        // On macOS a new size may move the upper left corner.
+        ViewportCommand::OuterPosition(corner),
+        ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop),
+        ViewportCommand::Visible(true),
+        ViewportCommand::Focus,
+    ] {
+        ctx.send_viewport_cmd(command);
+    }
+}
+
 impl Sketch {
     pub fn new(place: Place) -> Self {
         Self {
@@ -94,25 +118,8 @@ impl Sketch {
 
     /// Covers the monitor with the window.
     pub fn cover_screen(&mut self, ctx: &egui::Context, per_point: f32) {
-        let corner = pos2(self.place.origin.0 as f32, self.place.origin.1 as f32) / per_point;
-        let mut size = vec2(self.place.size.0 as f32, self.place.size.1 as f32) / per_point;
-        if cfg!(windows) {
-            // Windows stops blending a window that covers all of the screen.
-            size.y -= 1.0;
-        }
         self.open = false;
-        for command in [
-            ViewportCommand::Fullscreen(false),
-            ViewportCommand::Decorations(false),
-            ViewportCommand::MousePassthrough(false),
-            ViewportCommand::OuterPosition(corner),
-            ViewportCommand::InnerSize(size),
-            ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop),
-            ViewportCommand::Visible(true),
-            ViewportCommand::Focus,
-        ] {
-            ctx.send_viewport_cmd(command);
-        }
+        cover(ctx, &self.place, per_point);
     }
 
     pub fn has_drawings(&self) -> bool {

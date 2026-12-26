@@ -68,6 +68,13 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// The app has to do the scrolling itself to go both ways.
+    pub fn user_scrolls(&self) -> bool {
+        self.by_hand && self.direction != Mode::Both
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

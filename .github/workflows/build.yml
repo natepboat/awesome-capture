@@ -31,7 +31,30 @@ jobs:
         shell: bash
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Make the Mac app
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/package.sh
+      # The app needs a screen, which a build machine may lack: warns only.
+      - name: Check that the Mac app opens
+        if: runner.os == 'macOS'
+        run: |
+          app="target/macos/disk/Awesome Capture.app"
+          open "$app" || true
+          sleep 8
+          if pkill -x awesome-capture; then
+            echo "::notice::The Mac app opened and kept running."
+          else
+            echo "::warning::The Mac app did not keep running."
+          fi
+          echo "::notice::$("$app/Contents/MacOS/awesome-capture-cli" info || true)"
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: awesome-capture-macOS
+          path: target/macos/*.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'macOS'
         with:
           name: awesome-capture-${{ runner.os }}
           path: |

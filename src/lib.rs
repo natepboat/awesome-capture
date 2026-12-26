@@ -9,6 +9,8 @@ pub mod editor;
 pub mod export;
 mod icons;
 pub mod instance;
+#[cfg(target_os = "macos")]
+mod mac;
 pub mod markup;
 mod mcp;
 pub mod menu;

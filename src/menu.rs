@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use crate::record::Format;
+use crate::screen::Permission;
 use crate::session::Mode;
 use crate::settings::{Extent, Settings};
 
@@ -35,6 +36,15 @@ impl Task {
 
     pub fn records(self) -> bool {
         matches!(self, Self::RecordArea | Self::RecordScreen)
+    }
+
+    /// What the user has to allow first, on systems that ask.
+    pub fn needs(self, settings: &Settings) -> &'static [Permission] {
+        if self == Self::LongPage && !settings.user_scrolls() {
+            &[Permission::SeeScreen, Permission::ControlMouse]
+        } else {
+            &[Permission::SeeScreen]
+        }
     }
 }
 
@@ -354,6 +364,27 @@ fn draw_long_page(painter: &Painter, rect: Rect, line: Stroke) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_to_control_the_mouse_only_when_the_app_scrolls() {
+        let mut settings = Settings::default();
+        let asks = |task: Task, s: &Settings| task.needs(s).contains(&Permission::ControlMouse);
+        for task in [
+            Task::Area,
+            Task::Screen,
+            Task::RecordArea,
+            Task::RecordScreen,
+            Task::Draw,
+        ] {
+            assert_eq!(task.needs(&settings), [Permission::SeeScreen]);
+        }
+        assert!(asks(Task::LongPage, &settings));
+        settings.by_hand = true;
+        assert!(!asks(Task::LongPage, &settings));
+        // Going both ways is always done by the app.
+        settings.direction = Mode::Both;
+        assert!(asks(Task::LongPage, &settings));
+    }
 
     /// Shows the menu, clicks the middle of whatever carries `name`.
     fn click(settings: &mut Settings, width: f32, name: &str) -> Option<Pick> {

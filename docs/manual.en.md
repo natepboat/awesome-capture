@@ -35,16 +35,30 @@ picture, or a [video](#open-a-video).
 Only one window opens at a time. If you start the app again, the window you
 already have comes to the front.
 
-**On a Mac**, the system asks for two permissions, both under
-System Settings > Privacy & Security:
+### On a Mac
 
-- **Screen Recording** (needed to capture or record anything)
-- **Accessibility** (needed so the app can scroll for you)
+1. Open `Awesome Capture.dmg` and drag **Awesome Capture** to **Applications**.
+2. Open it from Applications. The first time, macOS says that it cannot check the
+   app. Press **Done**, go to System Settings > Privacy & Security, scroll down and
+   press **Open Anyway**.
+3. Start a capture. macOS asks for **Screen Recording**, which the app needs to
+   capture or record anything. Switch **Awesome Capture** on in System Settings,
+   then quit the app and open it again.
 
-Restart the app after you allow them. If you start the app from Terminal, the
-permission is given to Terminal.
+For a long page, macOS also asks for **Accessibility**, so that the app can scroll
+for you. If you choose **I scroll**, it is not needed.
 
-**On Linux**, some desktops that use Wayland ask you to share the screen each
+During a capture or recording, the small window with the buttons stays on top and
+follows you to your other desktops. If another app fills the whole screen and
+hides it, press Esc to finish.
+
+After you install a newer version, macOS may ask again. If Awesome Capture is already
+switched on in the list but captures nothing, select it, remove it with **−**, and
+start a capture again.
+
+### On Linux
+
+Some desktops that use Wayland ask you to share the screen each
 time. See [the limits](#linux-with-wayland).
 
 ## Take a picture
@@ -288,7 +302,9 @@ bottom of the menu if it is available.
 ## Use it from an AI assistant or a program
 
 A second program, `awesome-capture-cli`, does the same work without a window. It
-is in the same folder as the app.
+is in the same folder as the app. On a Mac it is inside the app:
+`/Applications/Awesome Capture.app/Contents/MacOS/awesome-capture-cli`. There, macOS
+gives the permission to capture to the program that starts it, such as Terminal.
 
 ### AI assistants
 
@@ -372,7 +388,8 @@ Click once inside the document and try again. If it still does not scroll, choos
 **I scroll**.
 
 **On a Mac, the picture shows only the desktop background.**
-Allow Screen Recording as described under [Start](#start), then restart the app.
+Allow Screen Recording as described under [On a Mac](#on-a-mac), then quit the app and
+open it again.
 
 **The recording is not smooth.**
 Record a smaller area, or choose a smaller **Size**.

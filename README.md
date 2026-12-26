@@ -35,6 +35,9 @@ cargo build --release
 The programs are `target/release/awesome-capture`, the app, and
 `target/release/awesome-capture-cli`, for programs and AI assistants (`.exe` on Windows).
 
+On a Mac, `bash packaging/macos/package.sh` then makes `Awesome Capture.app` and a
+disk image with it in `target/macos`.
+
 Install [NASM](https://www.nasm.us) as well if you can. It is optional, but
 without it MP4 recording of very large screens is less smooth.
 
@@ -67,7 +70,7 @@ describe drawings and how to connect an AI assistant.
 | System | State |
 | --- | --- |
 | Windows 10 | Tried by hand with Edge (web pages, tables, PDF), Notepad and WordPad |
-| macOS | Not tried yet |
+| macOS | Tried once by hand. The problems found there are fixed, but not tried again yet |
 | Linux | Not tried yet |
 
 `cargo test` checks the joining of pictures, markup, saving and recording

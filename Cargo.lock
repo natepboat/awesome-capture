@@ -451,6 +451,7 @@ dependencies = [
  "image",
  "openh264",
  "pdf-writer",
+ "raw-window-handle",
  "rfd",
  "ron",
  "serde",
