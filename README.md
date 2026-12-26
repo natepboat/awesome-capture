@@ -6,8 +6,9 @@ A screen capture tool for Windows, macOS and Linux.
   down, sideways, or both. The app scrolls, or you do.
 - **Recording**: saves part of the screen or all of it as MP4 or GIF, without sound.
 - **Markup** on pictures and recordings: pencil, highlighter, rectangle, oval, triangle,
-  line, text in any font, and a magnifier that enlarges a detail. On a recording, each
-  shows only at its own time.
+  line, arrow, text in any font, and a magnifier that enlarges a detail. On a recording,
+  each shows only at its own time.
+- **Privacy**: blurs or covers private details, in pictures and recordings.
 - **Drawing on the live screen**, then capturing or recording it with the drawings.
 - **Frames**: saves one frame of a recording as a picture, one every 0.5 to 5 seconds,
   or all of them.

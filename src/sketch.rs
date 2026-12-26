@@ -170,8 +170,8 @@ impl Sketch {
         let toolbar = egui::Window::new("Draw on the screen")
             .title_bar(false)
             .resizable(false)
-            .default_pos(pos2(screen.center().x - 215.0, screen.top() + 24.0))
-            .default_width(430.0)
+            .default_pos(pos2(screen.center().x - 250.0, screen.top() + 24.0))
+            .default_width(500.0)
             .show(&ctx, |ui| {
                 action = self.controls(ui, style, only_part, message).or(action);
             });
@@ -213,7 +213,7 @@ impl Sketch {
         message: &str,
     ) -> Option<Action> {
         let mut action = None;
-        ui.set_width(430.0);
+        ui.set_width(500.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let possible = self.cursor.is_some();

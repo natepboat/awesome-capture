@@ -70,6 +70,8 @@ pub enum Shape {
     Ellipse,
     Triangle,
     Line,
+    /// Points at `b`.
+    Arrow,
     /// Drawn by hand. The points are shares of the way from `a` to `b`, so
     /// moving and resizing the mark takes them along.
     Pencil(Vec<Point>),
@@ -79,6 +81,10 @@ pub enum Shape {
     Magnifier {
         source: Area,
     },
+    /// Hides what is on the picture there. Both are applied to the picture
+    /// itself, below all other marks, so that no magnifier shows it again.
+    Blur,
+    Cover,
 }
 
 impl Shape {
@@ -91,6 +97,15 @@ impl Shape {
 
     pub fn by_hand(&self) -> bool {
         self.path().is_some()
+    }
+
+    /// Whether it goes straight from `a` to `b`.
+    pub fn is_straight(&self) -> bool {
+        matches!(self, Shape::Line | Shape::Arrow)
+    }
+
+    pub fn hides(&self) -> bool {
+        matches!(self, Shape::Blur | Shape::Cover)
     }
 }
 
@@ -147,7 +162,13 @@ impl Mark {
 
     /// Everything the mark covers, with the thickness of its line.
     pub fn reach(&self) -> Area {
-        self.area().grow(self.stroke / 2.0 + 1.0)
+        let mut area = self.area();
+        if self.shape == Shape::Arrow {
+            for p in arrow(self.a, self.b, self.stroke) {
+                area = area.union(&Area::between(p, p));
+            }
+        }
+        area.grow(self.stroke / 2.0 + 1.0)
     }
 
     /// Text is as large as its letters, so its far corner has to follow them.
@@ -172,7 +193,7 @@ impl Mark {
 
     pub fn hit(&self, p: Point, slack: f32) -> bool {
         let reach = self.stroke / 2.0 + slack;
-        if self.shape == Shape::Line {
+        if self.shape.is_straight() {
             return distance_to_segment(p, self.a, self.b) <= reach;
         }
         if let Some(path) = self.path() {
@@ -188,7 +209,7 @@ impl Mark {
 /// upright or at 45 degrees.
 pub fn constrain(shape: &Shape, a: Point, b: Point) -> Point {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    if *shape == Shape::Line {
+    if shape.is_straight() {
         let step = std::f32::consts::FRAC_PI_4;
         let angle = (dy.atan2(dx) / step).round() * step;
         let length = dx.hypot(dy);
@@ -215,6 +236,98 @@ pub fn triangle(area: &Area) -> [Point; 3] {
         Point::new(area.right, area.bottom),
         Point::new(area.left, area.bottom),
     ]
+}
+
+/// The outline of an arrow: along one side of its shaft, around the head and
+/// back. The tip is the fourth point.
+pub fn arrow(a: Point, b: Point, stroke: f32) -> [Point; 7] {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx.hypot(dy);
+    if length < 0.01 {
+        return [a; 7];
+    }
+    let (x, y) = (dx / length, dy / length);
+    // Short arrows keep a bit of shaft.
+    let head = (stroke * 4.0 + 6.0).min(length * 0.8);
+    let wide = head / 2.0;
+    let thin = (stroke / 2.0).min(wide * 0.6);
+    let at = |along: f32, aside: f32| {
+        Point::new(a.x + x * along - y * aside, a.y + y * along + x * aside)
+    };
+    let neck = length - head;
+    [
+        at(0.0, thin),
+        at(neck, thin),
+        at(neck, wide),
+        b,
+        at(neck, -wide),
+        at(neck, -thin),
+        at(0.0, -thin),
+    ]
+}
+
+/// The whole pixels that an area touches: left, top, width and height.
+fn pixels_of(area: &Area, (width, height): (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let (left, top) = (area.left.max(0.0) as u32, area.top.max(0.0) as u32);
+    let right = (area.right.max(0.0).ceil() as u32).min(width);
+    let bottom = (area.bottom.max(0.0).ceil() as u32).min(height);
+    (right > left && bottom > top).then(|| (left, top, right - left, bottom - top))
+}
+
+/// The area in whole pixels, as far as it is on a picture of this size.
+pub fn snap(area: &Area, size: (u32, u32)) -> Option<Area> {
+    let (x, y, w, h) = pixels_of(area, size)?;
+    Some(Area {
+        left: x as f32,
+        top: y as f32,
+        right: (x + w) as f32,
+        bottom: (y + h) as f32,
+    })
+}
+
+/// What a blur leaves of an area: a few average colors, to be spread over it
+/// again. They are so far apart that a line of text as tall as the area is
+/// only two or three of them high.
+pub fn blurred(picture: &RgbaImage, area: &Area) -> Option<RgbaImage> {
+    const SMALLEST: f32 = 16.0;
+    let (x, y, w, h) = pixels_of(area, picture.dimensions())?;
+    let cell = (w.min(h) as f32 * 0.4).max(SMALLEST);
+    let count = |length: u32| (length as f32 / cell).ceil().max(1.0) as u32;
+    let (columns, rows) = (count(w), count(h));
+    let edge =
+        |i: u32, of: u32, length: u32| (u64::from(i) * u64::from(length) / u64::from(of)) as u32;
+    Some(RgbaImage::from_fn(columns, rows, |column, row| {
+        let (left, right) = (edge(column, columns, w), edge(column + 1, columns, w));
+        let (top, bottom) = (edge(row, rows, h), edge(row + 1, rows, h));
+        let mut sum = [0u64; 4];
+        for py in y + top..y + bottom {
+            for px in x + left..x + right {
+                for (sum, value) in sum.iter_mut().zip(picture.get_pixel(px, py).0) {
+                    *sum += u64::from(value);
+                }
+            }
+        }
+        let pixels = u64::from(right - left) * u64::from(bottom - top);
+        image::Rgba(sum.map(|sum| (sum / pixels.max(1)) as u8))
+    }))
+}
+
+/// Applies a mark that hides something to the picture.
+fn hide(picture: &mut RgbaImage, mark: &Mark) {
+    let area = mark.area();
+    let Some((x, y, w, h)) = pixels_of(&area, picture.dimensions()) else {
+        return;
+    };
+    let patch = if mark.shape == Shape::Blur {
+        let Some(colors) = blurred(picture, &area) else {
+            return;
+        };
+        imageops::resize(&colors, w, h, imageops::FilterType::Triangle)
+    } else {
+        let [r, g, b, _] = mark.color;
+        RgbaImage::from_pixel(w, h, image::Rgba([r, g, b, 255]))
+    };
+    imageops::replace(picture, &patch, x.into(), y.into());
 }
 
 /// A magnifier for `source`: twice its size, beside it where there is room.
@@ -378,7 +491,8 @@ fn slant(stamp: &RgbaImage) -> RgbaImage {
     from_pixmap(&canvas)
 }
 
-/// The finished picture: capture, marks in order, watermark on top.
+/// The finished picture: capture, what hides parts of it, the other marks in
+/// order, watermark on top.
 pub fn render(
     base: &RgbaImage,
     marks: &[Mark],
@@ -386,6 +500,15 @@ pub fn render(
     typeface: &Typeface,
 ) -> RgbaImage {
     let mut image = base.clone();
+    let mut hiding = marks.iter().filter(|mark| mark.shape.hides()).peekable();
+    let hidden;
+    let base = if hiding.peek().is_some() {
+        hiding.for_each(|mark| hide(&mut image, mark));
+        hidden = image.clone();
+        &hidden
+    } else {
+        base
+    };
     for mark in marks {
         paint_mark(&mut image, Some(base), mark, typeface);
     }
@@ -401,6 +524,8 @@ pub fn render(
 /// The same marks and watermark for many pictures of one size. Everything that
 /// does not depend on the picture is painted only once.
 pub struct Overlay {
+    /// Marks that hide a part of the picture.
+    hiding: Vec<Mark>,
     /// Source and lens of every magnifier.
     lenses: Vec<(Area, Area)>,
     /// Where to paint what on top of them.
@@ -424,7 +549,9 @@ impl Overlay {
         }
         paint_watermark(&mut layer, watermark, typeface);
         let pixels = (0u32..).zip(layer.pixels());
+        let hiding = marks.iter().filter(|mark| mark.shape.hides());
         Self {
+            hiding: hiding.map(|&mark| mark.clone()).collect(),
             lenses,
             pixels: pixels
                 .filter(|(_, pixel)| pixel[3] > 0)
@@ -434,6 +561,9 @@ impl Overlay {
     }
 
     pub fn paint(&self, picture: &mut RgbaImage) {
+        for mark in &self.hiding {
+            hide(picture, mark);
+        }
         let enlarged: Vec<_> = self
             .lenses
             .iter()
@@ -471,6 +601,22 @@ fn paint_watermark(image: &mut RgbaImage, watermark: Option<&Watermark>, typefac
 fn paint_mark(image: &mut RgbaImage, base: Option<&RgbaImage>, mark: &Mark, typeface: &Typeface) {
     let area = mark.area();
     match &mark.shape {
+        // Already done, to the picture itself.
+        Shape::Blur | Shape::Cover => {}
+        Shape::Arrow => {
+            let solid = Mark {
+                filled: true,
+                ..mark.clone()
+            };
+            draw_vectors(image, &mark.reach(), &solid, |b| {
+                let [first, rest @ ..] = arrow(mark.a, mark.b, mark.stroke);
+                b.move_to(first.x, first.y);
+                for p in rest {
+                    b.line_to(p.x, p.y);
+                }
+                b.close();
+            });
+        }
         Shape::Text(text) => {
             let letters = typeface.draw(text, mark.text_size, mark.color, &mark.lettering);
             imageops::overlay(image, &letters, mark.a.x as i64, mark.a.y as i64);
@@ -719,6 +865,98 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_points_at_its_end() {
+        let image = painted(mark(Shape::Arrow, (20.0, 100.0), (180.0, 100.0)));
+        assert!(is_red(&image, 24, 100) && is_red(&image, 176, 100));
+        // Wide only near the tip.
+        assert!(is_red(&image, 160, 107) && !is_red(&image, 40, 107));
+        assert_eq!(*image.get_pixel(185, 100), WHITE);
+        // A see-through one is even: shaft and head do not overlap.
+        let mut pale = mark(Shape::Arrow, (20.0, 100.0), (180.0, 100.0));
+        pale.color[3] = 100;
+        let image = painted(pale);
+        let color = *image.get_pixel(60, 100);
+        assert!((150..172).all(|x| *image.get_pixel(x, 100) == color));
+        for (a, b) in [((9.0, 9.0), (9.0, 9.0)), ((50.0, 50.0), (53.0, 50.0))] {
+            painted(mark(Shape::Arrow, a, b));
+        }
+    }
+
+    /// Black text on white, tall enough to read.
+    fn secret() -> RgbaImage {
+        let page = RgbaImage::from_pixel(300, 120, WHITE);
+        let mut text = mark(Shape::Text("4921 8830".into()), (20.0, 30.0), (0.0, 0.0));
+        text.color = [0, 0, 0, 255];
+        render(&page, &[text], None, &Typeface::load())
+    }
+
+    #[test]
+    fn a_blur_leaves_no_edges_to_read() {
+        let page = secret();
+        let typeface = Typeface::load();
+        let sharpest = |image: &RgbaImage| {
+            (20..69)
+                .flat_map(|y| (15..220).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let [a, b] = [x, x + 1].map(|x| image.get_pixel(x, y)[0]);
+                    a.abs_diff(b)
+                })
+                .max()
+        };
+        assert!(sharpest(&page) > Some(150));
+        let blur = mark(Shape::Blur, (10.5, 20.0), (230.0, 70.0));
+        let image = render(&page, &[blur], None, &typeface);
+        assert!(sharpest(&image) < Some(12), "{:?}", sharpest(&image));
+        // The rest stays as it was, up to the very edge.
+        for (x, y, before) in page.enumerate_pixels() {
+            if !(10..230).contains(&x) || !(20..70).contains(&y) {
+                assert_eq!(image.get_pixel(x, y), before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cover_is_solid_whatever_its_color_says() {
+        let mut cover = mark(Shape::Cover, (-20.0, 20.0), (230.5, 70.0));
+        cover.color = [10, 20, 30, 0];
+        let image = render(&secret(), &[cover], None, &Typeface::load());
+        for (x, y) in [(0, 20), (100, 45), (230, 69)] {
+            assert_eq!(image.get_pixel(x, y).0, [10, 20, 30, 255]);
+        }
+    }
+
+    #[test]
+    fn hidden_parts_do_not_leak_through_magnifiers_or_transparency() {
+        let source = Area::between(Point::new(20.0, 25.0), Point::new(120.0, 65.0));
+        let lens = mark(Shape::Magnifier { source }, (150.0, 72.0), (250.0, 112.0));
+        let cover = mark(Shape::Cover, (10.0, 20.0), (230.0, 70.0));
+        // The magnifier comes first, and still shows only the cover.
+        let marks = [lens, cover];
+        let typeface = Typeface::load();
+        let image = render(&secret(), &marks, None, &typeface);
+        assert!((160..240).all(|x| image.get_pixel(x, 92).0 == RED));
+        let mut painted = secret();
+        let shown: Vec<_> = marks.iter().collect();
+        Overlay::new(painted.dimensions(), &shown, None, &typeface).paint(&mut painted);
+        assert!((160..240).all(|x| painted.get_pixel(x, 92).0 == RED));
+
+        // Letters can also be told from how see-through they are.
+        let mut page = secret();
+        for pixel in page.pixels_mut() {
+            pixel[3] = 255 - pixel[0];
+        }
+        for shape in [Shape::Blur, Shape::Cover] {
+            let hidden = mark(shape, (10.0, 20.0), (230.0, 70.0));
+            let image = render(&page, &[hidden], None, &typeface);
+            let steps = (15..220).map(|x| {
+                let [a, b] = [x, x + 1].map(|x| image.get_pixel(x, 45)[3]);
+                a.abs_diff(b)
+            });
+            assert!(steps.max() < Some(12));
+        }
+    }
+
+    #[test]
     fn see_through_color_blends() {
         let mut half = mark(Shape::Rectangle, (50.0, 50.0), (150.0, 150.0));
         half.filled = true;
@@ -743,7 +981,13 @@ mod tests {
         let watermark = watermark(true);
         for marks in [
             vec![see_through.clone(), text.clone()],
-            vec![see_through, text, lens],
+            vec![
+                mark(Shape::Arrow, (10.0, 140.0), (190.0, 100.0)),
+                mark(Shape::Blur, (0.0, 0.0), (60.0, 30.0)),
+                see_through,
+                text,
+                lens,
+            ],
         ] {
             let expected = render(&base, &marks, Some(&watermark), &typeface);
             let mut picture = base.clone();

@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::icons::{self, Icon};
 use crate::markup::{
-    Anchor, Area, Mark, Point, Shape, Stamp, Watermark, connectors, constrain, measure_path,
-    place_magnifier, preview, triangle,
+    Anchor, Area, Mark, Point, Shape, Stamp, Watermark, arrow, blurred, connectors, constrain,
+    measure_path, place_magnifier, preview, snap, triangle,
 };
 use crate::text::{Lettering, Typeface};
 
@@ -36,9 +36,11 @@ pub enum Tool {
     Ellipse,
     Triangle,
     Line,
+    Arrow,
     Pencil,
     Highlighter,
     Text,
+    Hide,
     Magnifier,
     ZoomTo,
 }
@@ -49,7 +51,9 @@ impl Tool {
     }
 }
 
-const TOOLS: [(Tool, Icon, &str, &str); 10] = [
+/// How many of [`TOOLS`] also work on the live screen.
+const SCREEN_TOOLS: usize = 9;
+const TOOLS: [(Tool, Icon, &str, &str); 12] = [
     (
         Tool::Select,
         icons::select,
@@ -93,10 +97,22 @@ const TOOLS: [(Tool, Icon, &str, &str); 10] = [
         "Hold Shift for a straight line",
     ),
     (
+        Tool::Arrow,
+        icons::arrow,
+        "Arrow",
+        "Drag to what it should point at. Hold Shift for a straight one",
+    ),
+    (
         Tool::Text,
         icons::text,
         "Text",
         "Click where the text should go",
+    ),
+    (
+        Tool::Hide,
+        icons::hide,
+        "Hide",
+        "Drag over private details to blur or cover them",
     ),
     (
         Tool::Magnifier,
@@ -127,6 +143,9 @@ pub struct Style {
     /// In a recording: how many seconds a mark shows, unless always.
     show_for: f32,
     always: bool,
+    /// Hide with a solid color, not with a blur.
+    solid: bool,
+    cover: [u8; 3],
 }
 
 impl Default for Style {
@@ -141,6 +160,8 @@ impl Default for Style {
             marker_width: 24.0,
             show_for: 2.0,
             always: false,
+            solid: false,
+            cover: [0; 3],
         }
     }
 }
@@ -198,11 +219,21 @@ struct Moment {
 
 impl Moment {
     /// The time for a mark that is placed now.
-    fn span(self, style: &Style) -> Option<(f32, f32)> {
+    fn span(self, style: &Style, hiding: bool) -> Option<(f32, f32)> {
+        // Something hidden for a moment only is not hidden.
+        (!style.always && !hiding).then(|| self.part(style.show_for))
+    }
+
+    fn part(self, seconds: f32) -> (f32, f32) {
         // At the very end there would be nothing left to see.
         let start = self.now.min(self.length - 0.5).max(0.0);
-        (!style.always).then(|| (start, (start + style.show_for).min(self.length)))
+        (start, (start + seconds).min(self.length))
     }
+}
+
+enum Veil {
+    Blur(TextureHandle),
+    Cover(Color32),
 }
 
 pub struct Editor {
@@ -235,6 +266,10 @@ pub struct Editor {
     moment: Option<Moment>,
     /// Text and drawings by hand on the graphics card.
     pictures: HashMap<usize, (Mark, TextureHandle)>,
+    /// The colors of blurred parts, each with where and from which picture.
+    blurs: HashMap<usize, (Area, u64, TextureHandle)>,
+    /// What is hidden on the picture right now.
+    hidden: Vec<(Area, Veil)>,
     logo: Option<(PathBuf, Result<RgbaImage, String>)>,
     /// The watermark as drawn, for the choice it was made from.
     stamp: Option<(WatermarkChoice, Option<(Watermark, TextureHandle)>)>,
@@ -267,6 +302,8 @@ impl Editor {
             picture: 0,
             moment: None,
             pictures: HashMap::new(),
+            blurs: HashMap::new(),
+            hidden: Vec::new(),
             logo: None,
             stamp: None,
             window: Rect::ZERO,
@@ -392,7 +429,13 @@ impl Editor {
                 .interact(bar, id, Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(hint);
-            ui.painter().rect_filled(bar, 3.0, color32(mark.color));
+            // Black would not show here.
+            let color = if mark.shape.hides() {
+                Color32::from_gray(130)
+            } else {
+                color32(mark.color)
+            };
+            ui.painter().rect_filled(bar, 3.0, color);
             if self.selected == Some(i) {
                 let outline = Stroke::new(2.0, ui.visuals().strong_text_color());
                 ui.painter()
@@ -534,7 +577,7 @@ impl Editor {
                 *using_apps = true;
             }
         });
-        for &(tool, icon, name, hint) in &TOOLS[..8] {
+        for &(tool, icon, name, hint) in &TOOLS[..SCREEN_TOOLS] {
             let chosen = self.tool == tool && !*using_apps;
             if icons::button(ui, icon, name, hint, chosen).clicked() {
                 *using_apps = false;
@@ -600,6 +643,17 @@ impl Editor {
                 _ if self.over_screen => "Pick a tool, then drag on the screen.",
                 _ => "Pick a tool, then drag on the picture.",
             });
+            return;
+        }
+        let hiding = match &shape {
+            Some(shape) => shape.hides(),
+            None => self.tool == Tool::Hide,
+        };
+        if hiding {
+            self.hide_controls(ui, style);
+            if shape.is_some() {
+                self.time_controls(ui, style);
+            }
             return;
         }
         let before = draft.clone();
@@ -672,6 +726,39 @@ impl Editor {
         self.time_controls(ui, style);
     }
 
+    /// How the selected part, or the next one, is hidden.
+    fn hide_controls(&mut self, ui: &mut Ui, style: &mut Style) {
+        let mark = self.selected.and_then(|i| self.marks.get_mut(i));
+        let (mut solid, mut color) = (style.solid, style.cover);
+        if let Some(mark) = &mark {
+            solid = mark.shape == Shape::Cover;
+            if solid {
+                let [r, g, b, _] = mark.color;
+                color = [r, g, b];
+            }
+        }
+        let before = (solid, color);
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut solid, false, "Blur");
+            ui.radio_value(&mut solid, true, "Solid color");
+            if solid {
+                ui.color_edit_button_srgb(&mut color);
+            }
+        });
+        if !solid {
+            ui.label(
+                "Blurred letters can sometimes be guessed. For passwords and card numbers, \
+                 use a solid color.",
+            );
+        }
+        if (solid, color) != before {
+            (style.solid, style.cover) = (solid, color);
+            if let Some(mark) = mark {
+                (mark.shape, mark.color) = veil(style);
+            }
+        }
+    }
+
     fn font_choice(&self, ui: &mut Ui, family: &mut Option<String>) {
         const STANDARD: &str = "Standard";
         egui::ComboBox::from_label("Font")
@@ -714,14 +801,21 @@ impl Editor {
             .checkbox(&mut always, "Show during the whole recording")
             .changed();
         if changed {
-            (style.show_for, style.always) = (show_for, always);
-            if let Some(mark) = mark {
-                let start = mark.span.map_or(moment.now, |(start, _)| start);
-                mark.span = Moment {
-                    now: start,
-                    ..moment
+            style.show_for = show_for;
+            let start = mark.as_ref().and_then(|m| m.span).map(|(start, _)| start);
+            let part = Moment {
+                now: start.unwrap_or(moment.now),
+                ..moment
+            }
+            .part(show_for);
+            match mark {
+                Some(mark) => {
+                    if !mark.shape.hides() {
+                        style.always = always;
+                    }
+                    mark.span = (!always).then_some(part);
                 }
-                .span(style);
+                None => style.always = always,
             }
         }
     }
@@ -1071,16 +1165,22 @@ impl Editor {
             }
             shape
         };
+        let hiding = shape.hides();
+        let (shape, color) = if hiding {
+            veil(style)
+        } else {
+            (shape, style.color)
+        };
         self.marks.push(Mark {
             shape,
             a,
             b,
-            color: style.color,
+            color,
             stroke: style.stroke,
             filled: style.filled,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style)),
+            span: self.moment.and_then(|m| m.span(style, hiding)),
         });
         self.select(Some(self.marks.len() - 1));
     }
@@ -1103,7 +1203,7 @@ impl Editor {
             filled: false,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style)),
+            span: self.moment.and_then(|m| m.span(style, false)),
         });
         self.select(None);
     }
@@ -1139,6 +1239,8 @@ impl Editor {
             Tool::Ellipse => Some(Shape::Ellipse),
             Tool::Triangle => Some(Shape::Triangle),
             Tool::Line => Some(Shape::Line),
+            Tool::Arrow => Some(Shape::Arrow),
+            Tool::Hide => Some(Shape::Blur),
             _ => None,
         }
     }
@@ -1154,7 +1256,7 @@ impl Editor {
             filled: false,
             text_size: style.text_size,
             lettering: style.lettering.clone(),
-            span: self.moment.and_then(|m| m.span(style)),
+            span: self.moment.and_then(|m| m.span(style, false)),
         };
         mark.fit_text(&self.typeface);
         self.marks.push(mark);
@@ -1269,6 +1371,7 @@ impl Editor {
             bottom: self.image.height() as f32,
         };
         if !self.over_screen {
+            self.hide_parts(painter.ctx());
             self.paint_part(&painter, &whole, view.rect(&whole));
         }
 
@@ -1286,7 +1389,7 @@ impl Editor {
         if let Some(mark) = self.selected.and_then(|i| self.marks.get(i)) {
             let accent = ui.visuals().selection.stroke.color;
             let outline = Stroke::new(1.0, accent);
-            if mark.shape != Shape::Line {
+            if !mark.shape.is_straight() {
                 let rect = view.rect(&mark.area()).expand(3.0);
                 painter.rect_stroke(rect, 0.0, outline, StrokeKind::Outside);
             }
@@ -1332,6 +1435,44 @@ impl Editor {
         paint_vectors(painter, view, &mark);
     }
 
+    /// Finds out what is hidden on the picture now, and what a blur leaves of it.
+    fn hide_parts(&mut self, ctx: &egui::Context) {
+        self.blurs.retain(|i, _| *i < self.marks.len());
+        self.hidden.clear();
+        for (i, mark) in self.marks.iter().enumerate() {
+            let shown = self.selected == Some(i) || self.in_time(mark);
+            if !mark.shape.hides() || !shown {
+                continue;
+            }
+            let Some(area) = snap(&mark.area(), self.image.dimensions()) else {
+                continue;
+            };
+            if mark.shape == Shape::Cover {
+                let [r, g, b, _] = mark.color;
+                let color = Color32::from_rgb(r, g, b);
+                self.hidden.push((area, Veil::Cover(color)));
+                continue;
+            }
+            let known = self
+                .blurs
+                .get(&i)
+                .filter(|(of, picture, _)| (*of, *picture) == (area, self.picture));
+            let texture = if let Some((_, _, texture)) = known {
+                texture.clone()
+            } else {
+                let Some(colors) = blurred(&self.image, &area) else {
+                    continue;
+                };
+                // The graphics card spreads the colors as saving does.
+                let options = TextureOptions::LINEAR;
+                let texture = ctx.load_texture(format!("blur {i}"), to_egui(&colors), options);
+                self.blurs.insert(i, (area, self.picture, texture.clone()));
+                texture
+            };
+            self.hidden.push((area, Veil::Blur(texture)));
+        }
+    }
+
     /// Draws a part of the capture into a rectangle on screen.
     fn paint_part(&mut self, painter: &Painter, part: &Area, target: Rect) {
         if part.width() <= 0.0 || part.height() <= 0.0 {
@@ -1369,6 +1510,21 @@ impl Editor {
                     Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
                     Color32::WHITE,
                 );
+            }
+        }
+        for (area, veil) in &self.hidden {
+            let place =
+                |x: f32, y: f32| target.min + (pos2(x, y) - pos2(part.left, part.top)) * scale;
+            let rect =
+                Rect::from_min_max(place(area.left, area.top), place(area.right, area.bottom));
+            match veil {
+                Veil::Blur(texture) => {
+                    let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                    painter.image(texture.id(), rect, all, Color32::WHITE);
+                }
+                Veil::Cover(color) => {
+                    painter.rect_filled(rect, 0.0, *color);
+                }
             }
         }
     }
@@ -1460,6 +1616,8 @@ impl Editor {
                 self.paint_part(painter, source, view.rect(&lens));
                 painter.rect_stroke(view.rect(&lens), 0.0, stroke, StrokeKind::Middle);
             }
+            // Part of the picture.
+            Shape::Blur | Shape::Cover => {}
             _ => paint_vectors(painter, view, mark),
         }
     }
@@ -1507,11 +1665,25 @@ fn name(shape: &Shape) -> &str {
         Shape::Ellipse => "Oval",
         Shape::Triangle => "Triangle",
         Shape::Line => "Line",
+        Shape::Arrow => "Arrow",
         Shape::Pencil(_) => "Pencil",
         Shape::Highlighter(_) => "Highlighter",
         Shape::Text(_) => "Text",
         Shape::Magnifier { .. } => "Magnifier",
+        Shape::Blur => "Blur",
+        Shape::Cover => "Cover",
     }
+}
+
+/// The chosen way to hide something, and its color.
+fn veil(style: &Style) -> (Shape, [u8; 4]) {
+    let [r, g, b] = style.cover;
+    let shape = if style.solid {
+        Shape::Cover
+    } else {
+        Shape::Blur
+    };
+    (shape, [r, g, b, 255])
 }
 
 const POSITIONS: [[&str; 3]; 3] = [
@@ -1553,7 +1725,7 @@ fn handles(mark: &Mark) -> Vec<(Point, Point)> {
     let p = Point::new;
     match mark.shape {
         Shape::Text(_) => Vec::new(),
-        Shape::Line => vec![(mark.a, mark.b), (mark.b, mark.a)],
+        Shape::Line | Shape::Arrow => vec![(mark.a, mark.b), (mark.b, mark.a)],
         _ => vec![
             (p(area.left, area.top), p(area.right, area.bottom)),
             (p(area.right, area.top), p(area.left, area.bottom)),
@@ -1593,6 +1765,14 @@ fn paint_vectors(painter: &Painter, view: Frame, mark: &Mark) {
         }
         Shape::Line => {
             painter.line_segment([view.to_screen(mark.a), view.to_screen(mark.b)], stroke);
+        }
+        Shape::Arrow => {
+            // In two parts, because only those without a dent can be filled.
+            let [a, b, c, tip, d, e, f] =
+                arrow(mark.a, mark.b, mark.stroke).map(|p| view.to_screen(p));
+            for part in [vec![a, b, e, f], vec![c, tip, d]] {
+                painter.add(Drawn::convex_polygon(part, color, Stroke::NONE));
+            }
         }
         _ if mark.filled => {
             painter.rect_filled(rect, 0.0, color);
@@ -1745,6 +1925,8 @@ mod tests {
             (Tool::Ellipse, Shape::Ellipse),
             (Tool::Triangle, Shape::Triangle),
             (Tool::Line, Shape::Line),
+            (Tool::Arrow, Shape::Arrow),
+            (Tool::Hide, Shape::Blur),
         ] {
             let mut bench = Bench::new(1000, 900);
             bench.editor.tool = tool;
@@ -1753,6 +1935,44 @@ mod tests {
             assert_eq!(bench.editor.marks[0].shape, shape);
             assert_eq!(bench.area(0), [100.0, 120.0, 300.0, 200.0]);
         }
+    }
+
+    #[test]
+    fn what_is_hidden_in_a_recording_stays_hidden() {
+        let mut bench = Bench::new(1000, 900);
+        bench.editor.set_moment(3.0, 10.0);
+        bench.style.solid = true;
+        bench.editor.tool = Tool::Hide;
+        bench.drag((100.0, 100.0), (300.0, 200.0));
+        bench.editor.tool = Tool::Rectangle;
+        bench.drag((400.0, 100.0), (500.0, 200.0));
+        let [cover, rectangle] = &bench.editor.marks[..] else {
+            panic!("{:?}", bench.editor.marks);
+        };
+        assert_eq!((&cover.shape, cover.span), (&Shape::Cover, None));
+        assert_eq!(cover.color, [0, 0, 0, 255]);
+        assert_eq!(rectangle.span, Some((3.0, 5.0)));
+        assert_eq!(bench.editor.hidden.len(), 1);
+    }
+
+    #[test]
+    fn a_blur_follows_the_picture_and_its_place() {
+        let mut bench = Bench::new(1000, 900);
+        bench.editor.tool = Tool::Hide;
+        bench.drag((100.0, 100.0), (300.0, 200.0));
+        let made_from = |bench: &Bench| {
+            let (area, picture, _) = &bench.editor.blurs[&0];
+            (area.left, *picture)
+        };
+        assert_eq!(made_from(&bench), (100.0, 0));
+        bench.editor.replace_image(noise_page(1000, 900));
+        bench.frame(vec![]);
+        assert_eq!(made_from(&bench), (100.0, 1));
+        bench.editor.tool = Tool::Select;
+        bench.drag((200.0, 150.0), (250.0, 150.0));
+        assert_eq!(made_from(&bench), (150.0, 1));
+        bench.key(Key::Delete, Modifiers::NONE);
+        assert!(bench.editor.blurs.is_empty() && bench.editor.hidden.is_empty());
     }
 
     #[test]

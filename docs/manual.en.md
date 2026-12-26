@@ -157,7 +157,8 @@ The drawing tools and the watermark work on recordings too:
 Each drawing has a colored bar below the slider that shows when it is on screen.
 Drag the bar to move the drawing to another time. Click it to go there.
 
-- A watermark is always on, during the whole recording.
+- A watermark is always on, during the whole recording. So is a part you
+  [hide](#hide-private-details), unless you change that.
 - **Magnifier** enlarges the moving picture as it plays.
 - Saving with drawings takes about as long as the recording itself. Without
   drawings it is immediate.
@@ -190,7 +191,8 @@ capture or record it.
 
 1. Choose **Draw on the screen** and press **Start drawing**. A small toolbar opens
    on top of everything. Drag it by an empty spot if it is in the way.
-2. Draw. The [tools](#draw-on-the-picture) are the same as for pictures.
+2. Draw. The [tools](#draw-on-the-picture) are the same as for pictures. You can
+   hide private details after you capture or record.
 3. To click or scroll in your apps, press **Use the mouse** (the first button).
    The drawings stay where they are. Pick a tool to draw again.
 4. Press **Capture** for a picture, or **Record** for a recording. Tick **Only a
@@ -222,7 +224,9 @@ does. Choose one, then drag on the picture.
 | **Oval** | Draws an oval | A circle |
 | **Triangle** | Draws a triangle | Equal sides |
 | **Line** | Draws a line | A level, upright or diagonal line |
+| **Arrow** | Drag to what it should point at | A level, upright or diagonal arrow |
 | **Text** | Click, then type in the box on the left | |
+| **Hide** | Drag over [private details](#hide-private-details) to blur or cover them | A square |
 | **Magnifier** | Drag over a detail to show it enlarged in the picture | |
 
 Set **Color** and **Thickness**. **Filled** fills a shape. The highlighter keeps a
@@ -238,6 +242,25 @@ For text, you can also set:
 To change something later, choose **Select** and click it. You can then drag it,
 pull its corners, change its color, or press **Delete** (the bin). **Undo** and
 **Redo** (the curved arrows) go back and forward.
+
+### Hide private details
+
+Choose **Hide** (the crossed-out eye) and drag over a name, an address or a face.
+Then choose how to hide it:
+
+- **Blur** leaves only soft colors. It looks best, and suits names and faces.
+- **Solid color** covers it with a box, and nothing is left below.
+
+For passwords, card numbers and the like, always use **Solid color**. Blurred letters
+can sometimes be guessed.
+
+The saved or copied file does not contain what you hid, and a **Magnifier** does not
+show it either. Until you save, you can still move the hidden part or delete it.
+Before you share a file, open it and check that everything is covered.
+
+In a recording, a hidden part stays hidden from start to end. It does not follow
+things that move, so make it large enough. If you untick **Show during the whole
+recording**, the details can be seen the rest of the time.
 
 ## Zoom
 
@@ -365,8 +388,9 @@ drawings, with positions in pixels:
 ]
 ```
 
-The shapes are `rectangle`, `oval`, `triangle`, `line`, `pencil`, `highlighter`,
-`text` and `magnifier`. In a video, `start` and `end` set the seconds during which a
+The shapes are `rectangle`, `oval`, `triangle`, `line`, `arrow`, `pencil`,
+`highlighter`, `text`, `magnifier`, `blur` and `cover`. An arrow points at `to`. Use
+`cover`, a solid box, for passwords and numbers. In a video, `start` and `end` set the seconds during which a
 drawing shows.
 
 ## When something goes wrong

@@ -919,7 +919,10 @@ impl App {
             }
             ui.ctx().request_repaint_after(Duration::from_millis(200));
         } else {
-            ui.small("A drawing shows at the moment you place it. A watermark always shows.");
+            ui.small(
+                "A drawing shows at the moment you place it. A watermark and hidden parts \
+                 stay for the whole recording.",
+            );
         }
     }
 
@@ -1563,29 +1566,11 @@ impl eframe::App for App {
     }
 }
 
-/// A picture frame with an arrow pointing down: a capture that scrolls.
+/// For the title bar and the taskbar. The Mac app and the Windows programs carry
+/// theirs in other files, made from the same drawing in `packaging/icons`.
 fn icon() -> egui::IconData {
-    const SIDE: i32 = 64;
-    let mut rgba = Vec::new();
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let edge = x.min(y).min(SIDE - 1 - x).min(SIDE - 1 - y);
-            let from_middle = (2 * x - SIDE + 1).abs() / 2;
-            let stem = from_middle < 5 && (16..36).contains(&y);
-            let head = (34..50).contains(&y) && from_middle < 50 - y;
-            let color = if (5..10).contains(&edge) || stem || head {
-                [255, 255, 255, 255]
-            } else {
-                [20, 100, 190, 255]
-            };
-            rgba.extend(color);
-        }
-    }
-    egui::IconData {
-        rgba,
-        width: SIDE as u32,
-        height: SIDE as u32,
-    }
+    const PNG: &[u8] = include_bytes!("../packaging/icons/icon-256.png");
+    eframe::icon_data::from_png_bytes(PNG).unwrap_or_default()
 }
 
 /// Keys that work while another app is in front.
@@ -1751,6 +1736,12 @@ mod tests {
             origin,
             size: (1920, 1080),
         }
+    }
+
+    #[test]
+    fn the_window_has_its_icon() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
     }
 
     #[test]

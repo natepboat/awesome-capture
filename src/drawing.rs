@@ -7,6 +7,7 @@ use crate::markup::{Area, Mark, Point, Shape, measure_path, place_magnifier};
 use crate::text::{Lettering, Typeface};
 
 const RED: [u8; 4] = [226, 35, 35, 255];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
 const YELLOW: [u8; 4] = [255, 220, 0, 110];
 /// Far outside any picture. Larger numbers are mistakes.
 const FARTHEST: f32 = 1_000_000.0;
@@ -20,10 +21,13 @@ enum Kind {
     Oval,
     Triangle,
     Line,
+    Arrow,
     Pencil,
     Highlighter,
     Text,
     Magnifier,
+    Blur,
+    Cover,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -64,9 +68,9 @@ pub fn schema() -> Value {
         "required": ["shape"],
         "properties": {
             "shape": {"type": "string", "enum": [
-                "rectangle", "oval", "triangle", "line", "pencil", "highlighter", "text",
-                "magnifier",
-            ]},
+                "rectangle", "oval", "triangle", "line", "arrow", "pencil", "highlighter", "text",
+                "magnifier", "blur", "cover",
+            ], "description": "An arrow points at \"to\". Blur and cover hide private details on the picture, below all other drawings. Use cover, a solid box, for passwords and numbers: blurred ones can sometimes be guessed."},
             "from": point("[x, y] of one corner or end, in pixels of the full-size picture. For text, its top left corner. For a magnifier, a corner of the part to enlarge."),
             "to": point("[x, y] of the opposite corner or end. Not for text."),
             "points": {
@@ -74,7 +78,7 @@ pub fn schema() -> Value {
                 "description": "The path of a pencil or highlighter, instead of from and to.",
             },
             "text": {"type": "string", "description": "What a text says."},
-            "color": {"type": "string", "description": "#RRGGBB or #RRGGBBAA. Red if left out, and see-through yellow for a highlighter."},
+            "color": {"type": "string", "description": "#RRGGBB or #RRGGBBAA. Red if left out, see-through yellow for a highlighter, and black for a cover, which is always solid."},
             "thickness": {"type": "number", "minimum": 0.5, "maximum": 500, "description": "Of the line, in pixels. 4 if left out, and 24 for a highlighter."},
             "filled": {"type": "boolean", "description": "Fill a rectangle, oval or triangle."},
             "size": {"type": "number", "minimum": 4, "maximum": 1000, "description": "Height of the letters of a text, in pixels. 32 if left out."},
@@ -161,12 +165,16 @@ impl Drawing {
                     Kind::Oval => Shape::Ellipse,
                     Kind::Triangle => Shape::Triangle,
                     Kind::Line => Shape::Line,
+                    Kind::Arrow => Shape::Arrow,
+                    Kind::Blur => Shape::Blur,
+                    Kind::Cover => Shape::Cover,
                     _ => Shape::Rectangle,
                 }
             }
         };
         let (color, stroke) = match self.shape {
             Kind::Highlighter => (YELLOW, 24.0),
+            Kind::Cover => (BLACK, 4.0),
             _ => (RED, 4.0),
         };
         let mut mark = Mark {
@@ -268,9 +276,12 @@ mod tests {
             "oval",
             "triangle",
             "line",
+            "arrow",
             "pencil",
             "highlighter",
             "magnifier",
+            "blur",
+            "cover",
         ] {
             let mark = read(json!({"shape": shape, "from": [10, 20], "to": [60, 50]})).unwrap();
             if shape != "magnifier" {

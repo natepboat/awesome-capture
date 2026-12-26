@@ -15,8 +15,12 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: 0
+      # Quicker to build, and less to keep.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -29,6 +33,19 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install nasm --yes && echo "C:\Program Files\NASM" >> "$GITHUB_PATH"
         shell: bash
+      - name: Find the version of Rust
+        id: rust
+        run: rustc -vV | sed -n 's/^\(release\|host\): /\1=/p' >> "$GITHUB_OUTPUT"
+        shell: bash
+      # The libraries take most of the time, and rarely change.
+      - name: Reuse the libraries built before
+        id: libraries
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: libraries-${{ steps.rust.outputs.host }}-${{ steps.rust.outputs.release }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Make the Mac app
@@ -47,13 +64,13 @@ jobs:
             echo "::warning::The Mac app did not keep running."
           fi
           echo "::notice::$("$app/Contents/MacOS/awesome-capture-cli" info || true)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS'
         with:
           name: awesome-capture-macOS
           path: target/macos/*.dmg
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os != 'macOS'
         with:
           name: awesome-capture-${{ runner.os }}
@@ -63,3 +80,13 @@ jobs:
             target/release/awesome-capture-cli
             target/release/awesome-capture-cli.exe
           if-no-files-found: error
+      # Only from main, whose cache all branches can read. The folders have to
+      # be the same as above, or nothing is found.
+      - name: Keep the libraries for the next build
+        if: github.ref == 'refs/heads/main' && steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.libraries.outputs.cache-primary-key }}

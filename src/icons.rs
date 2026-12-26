@@ -91,6 +91,32 @@ pub fn diagonal(painter: &Painter, rect: Rect, stroke: Stroke) {
     line(painter, rect, &[(0.05, 0.95), (0.95, 0.05)], stroke);
 }
 
+pub fn arrow(painter: &Painter, rect: Rect, stroke: Stroke) {
+    line(painter, rect, &[(0.05, 0.95), (0.95, 0.05)], stroke);
+    line(
+        painter,
+        rect,
+        &[(0.4, 0.05), (0.95, 0.05), (0.95, 0.6)],
+        stroke,
+    );
+}
+
+/// An eye that is crossed out.
+pub fn hide(painter: &Painter, rect: Rect, stroke: Stroke) {
+    let lid = |side: f32| {
+        (0..=12)
+            .map(|step| {
+                let x = step as f32 / 12.0;
+                (x, 0.5 + side * 0.36 * (x * std::f32::consts::PI).sin())
+            })
+            .collect::<Vec<_>>()
+    };
+    line(painter, rect, &lid(-1.0), stroke);
+    line(painter, rect, &lid(1.0), stroke);
+    painter.circle_filled(rect.center(), rect.width() * 0.15, stroke.color);
+    line(painter, rect, &[(0.12, 0.98), (0.88, 0.02)], stroke);
+}
+
 pub fn pencil(painter: &Painter, rect: Rect, stroke: Stroke) {
     let body = [
         (0.02, 0.98),
