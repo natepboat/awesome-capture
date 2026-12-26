@@ -64,14 +64,17 @@ pub fn open_settings(page: &str) {
         .spawn();
 }
 
-/// Shows the window on every desktop, also above apps in full screen, or only on
-/// the one it is opened on. Must be called on the main thread.
-pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
+/// Shows the window on every desktop, also above apps in full screen if it is
+/// `on_top`, or only on the one it is opened on. Must be called on the main thread.
+pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool, on_top: bool) {
     // NSWindowCollectionBehavior
     const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
     const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
     const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
     const FULL_SCREEN_NONE: usize = 1 << 9;
+    // NSWindowLevel
+    const NORMAL: isize = 0;
+    const FLOATING: isize = 3;
     // NSApplicationActivationPolicy
     const REGULAR: isize = 0;
     const ACCESSORY: isize = 1;
@@ -89,6 +92,7 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
         // makes to the window. The green button enlarges the window instead.
         MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_NONE
     };
+    let level = if on_top { FLOATING } else { NORMAL };
     // SAFETY: the view is alive while its handle is borrowed, the app lives as
     // long as the process, and all messages are sent with the types AppKit
     // declares for them.
@@ -111,21 +115,50 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
         }
         let ask: unsafe extern "C" fn(Object, *const c_void) -> usize =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-        if ask(window, selector(c"collectionBehavior")) == behavior {
+        let height: unsafe extern "C" fn(Object, *const c_void) -> isize =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let raise: unsafe extern "C" fn(Object, *const c_void, isize) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        if ask(window, selector(c"collectionBehavior")) == behavior
+            && height(window, selector(c"level")) == level
+        {
             // Nothing to change, so the icon in the Dock need not blink.
             return;
         }
         // Leaving the Dock would hide the window as well.
         allow(window, selector(c"setCanHide:"), !every);
+        if !every {
+            set(window, selector(c"setCollectionBehavior:"), behavior);
+            raise(window, selector(c"setLevel:"), level);
+            return;
+        }
+        let is: unsafe extern "C" fn(Object, *const c_void) -> bool =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let tell: unsafe extern "C" fn(Object, *const c_void, Object) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let visible = is(window, selector(c"isVisible"));
+        let active = is(app, selector(c"isActive"));
+        // A window joins the apps that are in full screen already only at the
+        // moment it is put on the screen, and only if it is on top by then.
+        if visible {
+            tell(window, selector(c"orderOut:"), ptr::null_mut());
+        }
         // macOS lets a window show above apps in full screen only if its own
         // app has no icon in the Dock when the window asks for it. The window
         // may still do so once the icon is back.
-        if every {
-            change(app, selector(c"setActivationPolicy:"), ACCESSORY);
-        }
+        change(app, selector(c"setActivationPolicy:"), ACCESSORY);
         set(window, selector(c"setCollectionBehavior:"), behavior);
-        if every {
-            change(app, selector(c"setActivationPolicy:"), REGULAR);
+        change(app, selector(c"setActivationPolicy:"), REGULAR);
+        raise(window, selector(c"setLevel:"), level);
+        // At once, or macOS goes to the desktop of the app that is next in line.
+        if active {
+            allow(app, selector(c"activateIgnoringOtherApps:"), true);
+        }
+        if visible {
+            tell(window, selector(c"orderFrontRegardless"), ptr::null_mut());
+            if active {
+                tell(window, selector(c"makeKeyWindow"), ptr::null_mut());
+            }
         }
     }
 }

@@ -29,7 +29,10 @@ use crate::settings::Settings;
 use crate::sketch::{self, Action, Sketch};
 use crate::text::Typeface;
 
+/// The window while it is the editor. The menu needs much less.
 const WINDOW: Vec2 = vec2(1100.0, 760.0);
+/// Where the window comes back after a capture.
+const CORNER: Pos2 = pos2(80.0, 60.0);
 const PANEL: Vec2 = vec2(330.0, 118.0);
 /// Time for windows to finish hiding or moving before the screen is read.
 const SETTLE: Duration = Duration::from_millis(350);
@@ -110,6 +113,9 @@ struct App {
     /// Set if the editor shows a recording.
     film: Option<Film>,
     message: String,
+    /// The size last given to the ordinary window. None if a capture has turned
+    /// it into something else.
+    sized: Option<Vec2>,
     /// What the last capture could not start without.
     missing: Option<Permission>,
     #[cfg(target_os = "macos")]
@@ -135,7 +141,7 @@ pub fn run(open: Option<PathBuf>) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Awesome Capture")
-            .with_inner_size(WINDOW)
+            .with_inner_size(size_for(first.is_some()))
             // On a Mac the icon belongs to the app, not to the window.
             .with_icon(if cfg!(target_os = "macos") {
                 egui::IconData::default()
@@ -207,17 +213,8 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, STORAGE_KEY))
             .unwrap_or_default();
-        creation.egui_ctx.all_styles_mut(|style| {
-            style.spacing.item_spacing = vec2(8.0, 7.0);
-            // Icons have no name on them, so show it soon.
-            style.interaction.tooltip_delay = 0.2;
-            style.spacing.scroll = egui::style::ScrollStyle::solid();
-            // The fade at the edges would look like part of the picture.
-            style.spacing.scroll.fade.strength = 0.0;
-            if let Some(small) = style.text_styles.get_mut(&egui::TextStyle::Small) {
-                small.size = 12.0;
-            }
-        });
+        creation.egui_ctx.all_styles_mut(style);
+        let sized = Some(size_for(editor.is_some()));
         Self {
             settings,
             stage: Stage::Main,
@@ -225,6 +222,7 @@ impl App {
             editor,
             film,
             message,
+            sized,
             missing: None,
             #[cfg(target_os = "macos")]
             following: None,
@@ -580,21 +578,51 @@ impl App {
             ViewportCommand::Fullscreen(false),
             ViewportCommand::MousePassthrough(false),
             ViewportCommand::ContentProtected(false),
-            ViewportCommand::WindowLevel(WindowLevel::Normal),
             ViewportCommand::Decorations(true),
-            ViewportCommand::InnerSize(WINDOW),
-            ViewportCommand::OuterPosition(pos2(80.0, 60.0)),
-            ViewportCommand::Visible(true),
-            ViewportCommand::Focus,
         ] {
             ctx.send_viewport_cmd(command);
         }
-        #[cfg(target_os = "macos")]
-        {
-            // The level has changed.
-            self.following = None;
+        if !cfg!(target_os = "macos") {
+            // There, `follow_user` takes care of it.
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
         }
+        // Shown by `fit_window`, once it is known what the window is for.
+        self.sized = None;
         self.stage = Stage::Main;
+    }
+
+    /// Gives the ordinary window the size for what it shows, only when that
+    /// changes. Until then the user may give it another size.
+    fn fit_window(&mut self, ctx: &egui::Context) {
+        let size = size_for(self.editor.is_some());
+        if !matches!(self.stage, Stage::Main) || self.sized == Some(size) {
+            return;
+        }
+        let back = self.sized.replace(size).is_none();
+        let corner = if back {
+            Some(CORNER)
+        } else {
+            let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
+            outer.zip(inner).map(|(outer, inner)| {
+                let size = size + (outer.size() - inner.size()).max(Vec2::ZERO);
+                let per_point = units_per_point(ctx);
+                let screen = Place::under_mouse().ok().map(|place| {
+                    let corner = pos2(place.origin.0 as f32, place.origin.1 as f32);
+                    let size = vec2(place.size.0 as f32, place.size.1 as f32);
+                    Rect::from_min_size(corner / per_point, size / per_point)
+                });
+                grown_corner(outer, size, screen)
+            })
+        };
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        if let Some(corner) = corner {
+            // After the size, which may move the upper left corner on macOS.
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(corner));
+        }
+        if back {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
     }
 
     /// macOS shows the window on every desktop and on top, so that its buttons
@@ -608,14 +636,8 @@ impl App {
             // Not above System Settings, where a permission is given.
             let on_top = every && !(main && self.missing.is_some());
             if self.following != Some((every, on_top)) {
-                crate::mac::show_on_every_desktop(_frame, every);
+                crate::mac::show_on_every_desktop(_frame, every, on_top);
                 self.following = Some((every, on_top));
-                let level = if on_top {
-                    WindowLevel::AlwaysOnTop
-                } else {
-                    WindowLevel::Normal
-                };
-                _ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
                 if main {
                     // Leaving the Dock for a moment can take the keyboard away.
                     _ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1537,6 +1559,7 @@ fn clock(time: Duration) -> String {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.advance(ctx);
+        self.fit_window(ctx);
         self.follow_user(ctx, frame);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && !self.closing {
@@ -1565,6 +1588,7 @@ impl eframe::App for App {
             Stage::Shooting { .. } => {}
             Stage::Drawing => self.drawing_screen(ui),
         }
+        self.fit_window(ui.ctx());
         self.follow_user(&ui.ctx().clone(), frame);
     }
 
@@ -1578,6 +1602,19 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, STORAGE_KEY, &self.settings);
+    }
+}
+
+/// How everything in the window looks.
+pub fn style(style: &mut egui::Style) {
+    style.spacing.item_spacing = vec2(8.0, 7.0);
+    // Icons have no name on them, so show it soon.
+    style.interaction.tooltip_delay = 0.2;
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    // The fade at the edges would look like part of the picture.
+    style.spacing.scroll.fade.strength = 0.0;
+    if let Some(small) = style.text_styles.get_mut(&egui::TextStyle::Small) {
+        small.size = 12.0;
     }
 }
 
@@ -1644,6 +1681,24 @@ fn explain(end: End) -> &'static str {
         End::LostTrack => {
             "The picture changed too much to follow, so the rest is missing. Try again with \"I scroll\"."
         }
+    }
+}
+
+/// The inside of the ordinary window, for the editor or for the menu.
+fn size_for(editor: bool) -> Vec2 {
+    if editor { WINDOW } else { menu::SIZE }
+}
+
+/// Where a window goes that gets another size: around the same middle, but not
+/// over the edges of the screen it is on.
+fn grown_corner(window: Rect, size: Vec2, screen: Option<Rect>) -> Pos2 {
+    let corner = window.center() - size / 2.0;
+    match screen {
+        // The mouse can be on another screen, which says nothing about this one.
+        Some(screen) if screen.contains(window.center()) => {
+            corner.min(screen.max - size).max(screen.min)
+        }
+        _ => corner,
     }
 }
 
@@ -1757,6 +1812,26 @@ mod tests {
     fn the_window_has_its_icon() {
         let icon = icon();
         assert_eq!((icon.width, icon.height), (256, 256));
+    }
+
+    #[test]
+    fn a_window_grows_around_its_middle_but_stays_on_the_screen() {
+        let screen = Rect::from_min_size(pos2(100.0, 0.0), vec2(1800.0, 1100.0));
+        let at = |x, y| Rect::from_min_size(pos2(x, y), vec2(600.0, 500.0));
+        let size = vec2(1100.0, 700.0);
+        let grown = |window| grown_corner(window, size, Some(screen));
+        assert_eq!(grown(at(700.0, 300.0)), pos2(450.0, 200.0));
+        assert_eq!(grown(at(100.0, 0.0)), screen.min);
+        assert_eq!(grown(at(1300.0, 600.0)), screen.max - size);
+        // A window that is too large keeps its title bar on the screen.
+        let large = grown_corner(at(700.0, 300.0), vec2(1100.0, 1300.0), Some(screen));
+        assert_eq!(large, pos2(450.0, 0.0));
+        // On another screen than the mouse, or if nothing is known.
+        assert_eq!(grown(at(-900.0, 300.0)), pos2(-1150.0, 200.0));
+        assert_eq!(
+            grown_corner(at(100.0, 0.0), size, None),
+            pos2(-150.0, -100.0)
+        );
     }
 
     #[test]

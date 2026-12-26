@@ -13,6 +13,8 @@ use crate::settings::{Extent, Settings};
 
 pub const BLUE: Color32 = Color32::from_rgb(20, 100, 190);
 pub const RED: Color32 = Color32::from_rgb(190, 40, 40);
+/// Room for the largest page and a warning below it, and little more.
+pub const SIZE: Vec2 = vec2(620.0, 576.0);
 const GAP: f32 = 16.0;
 const WIDTH: f32 = 560.0;
 /// Room for the names in front of the options.
@@ -75,7 +77,7 @@ pub fn show(ui: &mut Ui, settings: &mut Settings) -> Option<Pick> {
     egui::ScrollArea::vertical().show(ui, |ui| {
         let width = WIDTH.min(ui.available_width() - 2.0 * GAP);
         let side = ((ui.available_width() - width) / 2.0).max(0.0);
-        ui.add_space((ui.available_height() * 0.08).clamp(8.0, 80.0));
+        ui.add_space((ui.available_height() * 0.04).clamp(8.0, 80.0));
         ui.horizontal_top(|ui| {
             ui.add_space(side);
             ui.vertical(|ui| {
@@ -478,6 +480,64 @@ mod tests {
                 Some(Pick::Do(Task::Screen))
             );
         }
+    }
+
+    /// Where the lowest button of the menu ends and where the room for it does,
+    /// with a warning below the menu.
+    fn lowest(settings: &mut Settings) -> (f32, f32) {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.all_styles_mut(crate::app::style);
+        let mut room = 0.0;
+        let mut frame = || {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::Panel::bottom("status").show(ui, |ui| {
+                    ui.label(Permission::SeeScreen.explanation());
+                    let _ = ui.button("Open System Settings");
+                });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    room = ui.max_rect().bottom();
+                    show(ui, settings);
+                });
+            });
+            output.textures_delta.clear();
+            output
+        };
+        frame();
+        let tree = frame().platform_output.accesskit_update.unwrap();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Open a picture or video…"))
+            .unwrap();
+        (node.bounds().unwrap().y1 as f32, room)
+    }
+
+    #[test]
+    fn every_page_fits_without_scrolling_and_wastes_little() {
+        let mut spare = f32::INFINITY;
+        for (draw, record, extent) in [
+            (true, false, Extent::Part),
+            (false, true, Extent::Part),
+            (false, false, Extent::Part),
+            (false, false, Extent::Whole),
+            (false, false, Extent::LongPage),
+        ] {
+            let settings = &mut Settings {
+                draw,
+                record,
+                extent,
+                ..Settings::default()
+            };
+            let (end, room) = lowest(settings);
+            println!("draw {draw} record {record}: ends at {end} of {room}");
+            spare = spare.min(room - end);
+        }
+        assert!((0.0..24.0).contains(&spare), "{spare} to spare");
     }
 
     #[test]
