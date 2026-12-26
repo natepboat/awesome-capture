@@ -617,7 +617,7 @@ impl App {
                 };
                 _ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
                 if main {
-                    // Entering or leaving the Dock can take the keyboard away.
+                    // Leaving the Dock for a moment can take the keyboard away.
                     _ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
             }

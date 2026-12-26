@@ -82,14 +82,12 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return;
     };
-    let (behavior, policy) = if every {
-        // Above an app in full screen, macOS shows only windows of apps that
-        // have no icon in the Dock.
-        (CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY, ACCESSORY)
+    let behavior = if every {
+        CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY
     } else {
         // Without full screen, whose slow end would undo the changes a capture
         // makes to the window. The green button enlarges the window instead.
-        (MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_NONE, REGULAR)
+        MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_NONE
     };
     // SAFETY: the view is alive while its handle is borrowed, the app lives as
     // long as the process, and all messages are sent with the types AppKit
@@ -111,12 +109,24 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
         if window.is_null() || app.is_null() {
             return;
         }
+        let ask: unsafe extern "C" fn(Object, *const c_void) -> usize =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        if ask(window, selector(c"collectionBehavior")) == behavior {
+            // Nothing to change, so the icon in the Dock need not blink.
+            return;
+        }
         // Leaving the Dock would hide the window as well.
         allow(window, selector(c"setCanHide:"), !every);
-        // Before the behavior: what the window may do depends on the kind of
-        // app it belongs to at that time.
-        change(app, selector(c"setActivationPolicy:"), policy);
+        // macOS lets a window show above apps in full screen only if its own
+        // app has no icon in the Dock when the window asks for it. The window
+        // may still do so once the icon is back.
+        if every {
+            change(app, selector(c"setActivationPolicy:"), ACCESSORY);
+        }
         set(window, selector(c"setCollectionBehavior:"), behavior);
+        if every {
+            change(app, selector(c"setActivationPolicy:"), REGULAR);
+        }
     }
 }
 
