@@ -113,7 +113,7 @@ struct App {
     /// What the last capture could not start without.
     missing: Option<Permission>,
     #[cfg(target_os = "macos")]
-    on_every_desktop: Option<bool>,
+    following: Option<(bool, bool)>,
     asking: Option<Leave>,
     closing: bool,
     saving: Option<Saving>,
@@ -227,7 +227,7 @@ impl App {
             message,
             missing: None,
             #[cfg(target_os = "macos")]
-            on_every_desktop: None,
+            following: None,
             asking: None,
             closing: false,
             saving: None,
@@ -589,19 +589,37 @@ impl App {
         ] {
             ctx.send_viewport_cmd(command);
         }
+        #[cfg(target_os = "macos")]
+        {
+            // The level has changed.
+            self.following = None;
+        }
         self.stage = Stage::Main;
     }
 
-    /// During a capture, macOS shows the window on every desktop, so that its
-    /// buttons stay within reach.
+    /// macOS shows the window on every desktop and on top, so that its buttons
+    /// stay within reach. The editor is an ordinary window.
     #[cfg_attr(not(target_os = "macos"), expect(clippy::unused_self))]
-    fn follow_user(&mut self, _frame: &eframe::Frame) {
+    fn follow_user(&mut self, _ctx: &egui::Context, _frame: &eframe::Frame) {
         #[cfg(target_os = "macos")]
         {
-            let every = !matches!(self.stage, Stage::Main);
-            if self.on_every_desktop != Some(every) {
+            let main = matches!(self.stage, Stage::Main);
+            let every = !main || self.editor.is_none();
+            // Not above System Settings, where a permission is given.
+            let on_top = every && !(main && self.missing.is_some());
+            if self.following != Some((every, on_top)) {
                 crate::mac::show_on_every_desktop(_frame, every);
-                self.on_every_desktop = Some(every);
+                self.following = Some((every, on_top));
+                let level = if on_top {
+                    WindowLevel::AlwaysOnTop
+                } else {
+                    WindowLevel::Normal
+                };
+                _ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
+                if main {
+                    // Entering or leaving the Dock can take the keyboard away.
+                    _ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
             }
         }
     }
@@ -1519,7 +1537,7 @@ fn clock(time: Duration) -> String {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.advance(ctx);
-        self.follow_user(frame);
+        self.follow_user(ctx, frame);
         let close = ctx.input(|i| i.viewport().close_requested());
         if close && !self.closing {
             if self.at_risk() {
@@ -1547,7 +1565,7 @@ impl eframe::App for App {
             Stage::Shooting { .. } => {}
             Stage::Drawing => self.drawing_screen(ui),
         }
-        self.follow_user(frame);
+        self.follow_user(&ui.ctx().clone(), frame);
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

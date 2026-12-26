@@ -35,7 +35,8 @@ jobs:
         shell: bash
       - name: Find the version of Rust
         id: rust
-        run: rustc -vV | sed -n 's/^\(release\|host\): /\1=/p' >> "$GITHUB_OUTPUT"
+        run: |
+          rustc -vV | sed -n 's/^\(release\|host\): /\1=/p' >> "$GITHUB_OUTPUT"
         shell: bash
       # The libraries take most of the time, and rarely change.
       - name: Reuse the libraries built before
@@ -58,6 +59,8 @@ jobs:
           app="target/macos/disk/Awesome Capture.app"
           open "$app" || true
           sleep 8
+          # "UIElement" is an app that may show its window above full screen.
+          echo "::notice::$(lsappinfo info -only ApplicationType "Awesome Capture" || true)"
           if pkill -x awesome-capture; then
             echo "::notice::The Mac app opened and kept running."
           else

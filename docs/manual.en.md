@@ -48,9 +48,13 @@ already have comes to the front.
 For a long page, macOS also asks for **Accessibility**, so that the app can scroll
 for you. If you choose **I scroll**, it is not needed.
 
-During a capture or recording, the small window with the buttons stays on top and
-follows you to your other desktops. If another app fills the whole screen and
-hides it, press Esc to finish.
+The menu stays on top and shows on all your desktops, also above apps in full screen.
+So do the buttons during a capture or recording, and the toolbar while you draw. For
+this, macOS requires that Awesome Capture has no icon in the Dock. If the menu is in
+the way, move it or press the yellow button. It then waits at the right end of the
+Dock.
+
+The editor, which opens after a capture, is an ordinary window with an icon in the Dock.
 
 After you install a newer version, macOS may ask again. If Awesome Capture is already
 switched on in the list but captures nothing, select it, remove it with **−**, and

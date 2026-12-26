@@ -30,6 +30,7 @@ unsafe extern "C" {
 #[link(name = "objc")]
 unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> *const c_void;
+    fn objc_getClass(name: *const c_char) -> Object;
     fn objc_msgSend();
 }
 
@@ -63,14 +64,17 @@ pub fn open_settings(page: &str) {
         .spawn();
 }
 
-/// Shows the window on every desktop, or only on the one it is opened on.
-/// Must be called on the main thread.
+/// Shows the window on every desktop, also above apps in full screen, or only on
+/// the one it is opened on. Must be called on the main thread.
 pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
     // NSWindowCollectionBehavior
     const CAN_JOIN_ALL_SPACES: usize = 1 << 0;
     const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
     const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
     const FULL_SCREEN_NONE: usize = 1 << 9;
+    // NSApplicationActivationPolicy
+    const REGULAR: isize = 0;
+    const ACCESSORY: isize = 1;
 
     let Ok(handle) = window.window_handle() else {
         return;
@@ -78,23 +82,39 @@ pub fn show_on_every_desktop(window: &impl HasWindowHandle, every: bool) {
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return;
     };
-    let behavior = if every {
-        CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY
+    let (behavior, policy) = if every {
+        // Above an app in full screen, macOS shows only windows of apps that
+        // have no icon in the Dock.
+        (CAN_JOIN_ALL_SPACES | FULL_SCREEN_AUXILIARY, ACCESSORY)
     } else {
         // Without full screen, whose slow end would undo the changes a capture
         // makes to the window. The green button enlarges the window instead.
-        MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_NONE
+        (MOVE_TO_ACTIVE_SPACE | FULL_SCREEN_NONE, REGULAR)
     };
-    // SAFETY: the view is alive while its handle is borrowed, and both messages
-    // are sent with the types AppKit declares for them.
+    // SAFETY: the view is alive while its handle is borrowed, the app lives as
+    // long as the process, and all messages are sent with the types AppKit
+    // declares for them.
     unsafe {
         let get: unsafe extern "C" fn(Object, *const c_void) -> Object =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let set: unsafe extern "C" fn(Object, *const c_void, usize) =
             std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let allow: unsafe extern "C" fn(Object, *const c_void, bool) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+        let change: unsafe extern "C" fn(Object, *const c_void, isize) -> bool =
+            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
         let window = get(handle.ns_view.as_ptr(), selector(c"window"));
         if !window.is_null() {
+            // Leaving the Dock would hide the window as well.
+            allow(window, selector(c"setCanHide:"), !every);
             set(window, selector(c"setCollectionBehavior:"), behavior);
+        }
+        let app = get(
+            objc_getClass(c"NSApplication".as_ptr()),
+            selector(c"sharedApplication"),
+        );
+        if !app.is_null() {
+            change(app, selector(c"setActivationPolicy:"), policy);
         }
     }
 }
